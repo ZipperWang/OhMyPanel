@@ -15,10 +15,11 @@ interface TerminalTabStripProps {
   onNewSession: () => void
   onConnect: (connection: TerminalSavedConnection) => void
   onOpenCommandPalette: () => void
+  onOpenSnippets: () => void
   onReorder: (fromId: string, toId: string) => void
 }
 
-export default function TerminalTabStrip({ sessions, activeId, commandAvailable, onActivate, onClose, onNewSession, onConnect, onOpenCommandPalette, onReorder }: TerminalTabStripProps) {
+export default function TerminalTabStrip({ sessions, activeId, commandAvailable, onActivate, onClose, onNewSession, onConnect, onOpenCommandPalette, onOpenSnippets, onReorder }: TerminalTabStripProps) {
   const { t } = useTranslation()
   const [menuOpen, setMenuOpen] = useState(false)
   const [savedConnections, setSavedConnections] = useState<TerminalSavedConnection[]>([])
@@ -105,6 +106,14 @@ export default function TerminalTabStrip({ sessions, activeId, commandAvailable,
         )}
       </div>
       <span className="terminal-tab-strip-spacer" />
+      <button
+        type="button"
+        className="terminal-strip-button snippets"
+        onClick={onOpenSnippets}
+        disabled={!commandAvailable}
+        title={t('terminal.snippets.title')}
+        aria-label={t('terminal.snippets.title')}
+      ><Icon name="fileText" /></button>
       <button
         className="terminal-strip-button command"
         onClick={onOpenCommandPalette}

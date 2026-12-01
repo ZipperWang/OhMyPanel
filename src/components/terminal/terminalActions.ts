@@ -7,6 +7,7 @@ export type TerminalActionId =
   | 'previous-session'
   | 'reconnect'
   | 'search'
+  | 'snippets'
   | 'clear-screen'
   | 'clear-scrollback'
   | 'copy'

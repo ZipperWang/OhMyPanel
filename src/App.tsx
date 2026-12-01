@@ -1151,6 +1151,7 @@ function App() {
       onNewSession={requestNewSession}
       onConnect={connection => void handleDirectConnect(connection)}
       onOpenCommandPalette={() => activeTermRef.current?.openCommandPalette()}
+      onOpenSnippets={() => activeTermRef.current?.openSnippets()}
       onReorder={reorderSessions}
     />
   ) : undefined

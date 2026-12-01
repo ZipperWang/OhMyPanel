@@ -218,7 +218,7 @@ export default function ServerPanel({ sessionId, connHost, connUsername, section
           />
         </div>
         {isMounted('files') && <div style={{ display: activeSection === 'files' ? 'block' : 'none', height: '100%' }}>
-          <FileBrowser sessionId={sessionId} connHost={connHost} jumpToPath={jumpToPath} ref={fileBrowserRef} onCdHere={handleCdHere} onStartUpload={onStartUpload} onNavigateToSoftware={() => setActiveSection('software')} />
+          <FileBrowser sessionId={sessionId} connHost={connHost} connUsername={connUsername} jumpToPath={jumpToPath} ref={fileBrowserRef} onCdHere={handleCdHere} onStartUpload={onStartUpload} onNavigateToSoftware={() => setActiveSection('software')} />
         </div>}
         {isMounted('sites') && <div style={{ display: activeSection === 'sites' ? 'block' : 'none', height: '100%' }}>
           <SitesPanel sessionId={sessionId} onOpenFolder={handleInternalOpenFolder} visible={activeSection === 'sites'} onNavigateToSoftware={() => setActiveSection('software')} />

@@ -12,6 +12,7 @@ permissions:
 
 jobs:
   build:
+    if: startsWith(github.ref, 'refs/tags/v')
     strategy:
       fail-fast: false
       matrix:
@@ -102,95 +103,64 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-
-      - name: Get release assets info
-        id: release
+      - name: Validate signed updater metadata
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          TAG="${{ github.ref_name }}"
-          VERSION="${TAG#v}"
-          REPO="${{ github.repository }}"
+          set -euo pipefail
+          mkdir -p updater-publish release-signatures
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --output updater-publish/update.json
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.sig' --dir release-signatures
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets > release-assets.json
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
 
-          ASSETS=$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name')
-          echo "Assets: $ASSETS"
-
-          # Windows
-          EXE_NAME=$(echo "$ASSETS" | grep -E '\.exe$' | grep -v '\.sig' | head -1)
-          EXE_URL="https://github.com/$REPO/releases/download/$TAG/$EXE_NAME"
-          EXE_SIG_NAME=$(echo "$ASSETS" | grep -E '\.exe\.sig$' | head -1)
-
-          # macOS Intel
-          DMG_INTEL_NAME=$(echo "$ASSETS" | grep -E 'x64.*\.app\.tar\.gz$' | grep -v '\.sig' | head -1)
-          DMG_INTEL_URL="https://github.com/$REPO/releases/download/$TAG/$DMG_INTEL_NAME"
-          DMG_INTEL_SIG_NAME=$(echo "$ASSETS" | grep -E 'x64.*\.app\.tar\.gz\.sig$' | head -1)
-
-          # macOS ARM
-          DMG_ARM_NAME=$(echo "$ASSETS" | grep -E 'aarch64.*\.app\.tar\.gz$' | grep -v '\.sig' | head -1)
-          DMG_ARM_URL="https://github.com/$REPO/releases/download/$TAG/$DMG_ARM_NAME"
-          DMG_ARM_SIG_NAME=$(echo "$ASSETS" | grep -E 'aarch64.*\.app\.tar\.gz\.sig$' | head -1)
-
-          # Linux
-          DEB_NAME=$(echo "$ASSETS" | grep -E '\.deb$' | grep -v '\.sig' | head -1)
-          DEB_URL="https://github.com/$REPO/releases/download/$TAG/$DEB_NAME"
-          DEB_SIG_NAME=$(echo "$ASSETS" | grep -E '\.deb\.sig$' | head -1)
-
-          # Download signatures
-          gh release download "$TAG" --repo "$REPO" --pattern "*.sig" --dir ./sigs 2>/dev/null || true
-
-          get_sig() {
-            local name="$1"
-            if [ -n "$name" ] && [ -f "./sigs/$name" ]; then
-              cat "./sigs/$name"
-            else
-              echo ""
-            fi
+          tag = os.environ["RELEASE_TAG"]
+          version = tag.removeprefix("v")
+          release_url = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}/"
+          manifest = json.loads(Path("updater-publish/update.json").read_text(encoding="utf-8"))
+          details = json.loads(Path("release-assets.json").read_text(encoding="utf-8"))
+          assets = {asset["name"] for asset in details["assets"] if asset["size"] > 0}
+          platform_files = {
+              "windows-x86_64-msi": f"OhMyPanel_{version}_x64_en-US.msi",
+              "windows-x86_64-nsis": f"OhMyPanel_{version}_x64-setup.exe",
+              "darwin-x86_64-app": "OhMyPanel_x64.app.tar.gz",
+              "darwin-aarch64-app": "OhMyPanel_aarch64.app.tar.gz",
+              "linux-x86_64-appimage": f"OhMyPanel_{version}_amd64.AppImage",
+              "linux-x86_64-deb": f"OhMyPanel_{version}_amd64.deb",
+              "linux-x86_64-rpm": f"OhMyPanel-{version}-1.x86_64.rpm",
           }
-
-          EXE_SIG=$(get_sig "$EXE_SIG_NAME")
-          DMG_INTEL_SIG=$(get_sig "$DMG_INTEL_SIG_NAME")
-          DMG_ARM_SIG=$(get_sig "$DMG_ARM_SIG_NAME")
-          DEB_SIG=$(get_sig "$DEB_SIG_NAME")
-
-          # Generate update.json
-          cat > update.json << EOF
-          {
-            "version": "$VERSION",
-            "notes": "OhMyPanel $TAG",
-            "pub_date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-            "platforms": {
-              "windows-x86_64": {
-                "signature": "$EXE_SIG",
-                "url": "$EXE_URL"
-              },
-              "darwin-x86_64": {
-                "signature": "$DMG_INTEL_SIG",
-                "url": "$DMG_INTEL_URL"
-              },
-              "darwin-aarch64": {
-                "signature": "$DMG_ARM_SIG",
-                "url": "$DMG_ARM_URL"
-              },
-              "linux-x86_64": {
-                "signature": "$DEB_SIG",
-                "url": "$DEB_URL"
-              }
-            }
-          }
-          EOF
-
-          cat update.json
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          platform_files.update({
+              "windows-x86_64": platform_files["windows-x86_64-msi"],
+              "darwin-x86_64": platform_files["darwin-x86_64-app"],
+              "darwin-aarch64": platform_files["darwin-aarch64-app"],
+              "linux-x86_64": platform_files["linux-x86_64-appimage"],
+          })
+          if manifest["version"] != version:
+              raise SystemExit(f'Unexpected updater version: {manifest["version"]}')
+          expected_installers = {f"OhMyPanel_{version}_{arch}.dmg" for arch in ("x64", "aarch64")}
+          missing = expected_installers - assets
+          if missing:
+              raise SystemExit(f"Missing macOS installers: {sorted(missing)}")
+          for platform, package in platform_files.items():
+              sig_name = f"{package}.sig"
+              if package not in assets or sig_name not in assets:
+                  raise SystemExit(f"Missing package or signature: {platform}")
+              expected = Path("release-signatures", sig_name).read_text(encoding="utf-8").strip()
+              entry = manifest["platforms"].get(platform, {})
+              if entry.get("url") != release_url + package or not expected or entry.get("signature", "").strip() != expected:
+                  raise SystemExit(f"Invalid download URL or signature: {platform}")
+          print(f"Verified {len(platform_files)} signed updater entries for {tag}")
+          PY
 
       - name: Deploy update.json to gh-pages
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: .
+          publish_dir: updater-publish
           publish_branch: gh-pages
           keep_files: true
           destination_dir: .

@@ -1,13 +1,19 @@
-import { useState, useEffect, useCallback, useRef, useMemo, useImperativeHandle, forwardRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, useImperativeHandle, forwardRef } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
 import { useTranslation } from 'react-i18next'
 import CodeEditor, { type CodeEditorHandle } from './editor/CodeEditor'
+import DelimitedPreview from './editor/DelimitedPreview'
+import type { Delimiter } from './editor/delimitedText'
 import { detectLanguage, LANGUAGES, type LanguageId } from './editor/languages'
+import Icon from './icons'
+import './FileBrowserNavigation.css'
 
 // 与后端 session_read_file 的上限保持一致
 const MAX_EDITABLE_SIZE = 3 * 1024 * 1024
+const MAX_DIRECTORY_HISTORY = 80
+const MAX_RECENT_FOLDERS = 12
 
 interface FileEntry {
   name: string
@@ -22,6 +28,7 @@ interface FileEntry {
 interface FileBrowserProps {
   sessionId: string | null
   connHost?: string
+  connUsername?: string
   jumpToPath?: string | null
   onCdHere?: (path: string) => void
   onStartUpload?: (files: { file: File; fileName: string; remotePath: string }[]) => void
@@ -40,13 +47,40 @@ interface FileContextMenu {
   entry: FileEntry
 }
 
+interface DirectoryHistory {
+  paths: string[]
+  index: number
+}
+
+interface DirectorySnapshot {
+  path: string
+  entries: FileEntry[]
+  timestamp: number
+}
+
+interface DirectoryNavigationOptions {
+  forceRefresh?: boolean
+  historyIndex?: number
+  reportError?: boolean
+  keepPathInputOnError?: boolean
+  backgroundRefresh?: boolean
+}
+
 interface EditorState {
+  id: number
+  sessionId: string
   path: string
   name: string
   initialContent: string
   language: LanguageId
   dirty: boolean
   saving: boolean
+  delimited?: {
+    preferredDelimiter: Delimiter
+    view: 'table' | 'source'
+    tableContent: string | null
+    sourceOpened: boolean
+  }
   maximized?: boolean
   minimized?: boolean
 }
@@ -113,6 +147,22 @@ function isImageFile(name: string): boolean {
   return IMAGE_EXTS.has(getFileExtension(name))
 }
 
+function readRecentFolders(key: string | null, fallback: string[] = []): string[] {
+  if (!key) return fallback
+  try {
+    const saved = localStorage.getItem(key)
+    if (!saved) return fallback
+    const paths: unknown = JSON.parse(saved)
+    if (Array.isArray(paths)) {
+      return [...new Set(paths.filter((path): path is string => typeof path === 'string' && path.startsWith('/')))]
+        .slice(0, MAX_RECENT_FOLDERS)
+    }
+  } catch {
+    return fallback
+  }
+  return fallback
+}
+
 // SVG 图标
 const FolderIcon = () => (
   <svg width="48" height="48" viewBox="0 0 48 48" fill="none">
@@ -151,19 +201,30 @@ const RefreshIcon = () => (
   </svg>
 )
 
-export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrowser({ sessionId, connHost, jumpToPath, onCdHere, onStartUpload, onNavigateToSoftware }, ref) {
+export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrowser({ sessionId, connHost, connUsername, jumpToPath, onCdHere, onStartUpload, onNavigateToSoftware }, ref) {
   const { t } = useTranslation()
   const [currentPath, setCurrentPath] = useState('/')
   const [files, setFiles] = useState<FileEntry[]>([])
   const [loading, setLoading] = useState(false)
   const [cacheTime, setCacheTime] = useState<number>(0) // ponytail：cached_at 毫秒
   const initializedRef = useRef(false)
+  const activeDirectoryScopeRef = useRef<string | null>(null)
+  const directoryRequestRef = useRef(0)
+  const directoryPendingRef = useRef(false)
+  const committedDirectoryRef = useRef<DirectorySnapshot | null>(null)
+  const [directoryHistory, setDirectoryHistory] = useState<DirectoryHistory>({ paths: [], index: -1 })
+  const [recentFolders, setRecentFolders] = useState<string[]>([])
+  const recentFoldersRef = useRef<string[]>([])
+  const recentFoldersKey = connHost ? `ohmypanel.fileBrowser.recent:${JSON.stringify([connHost, connUsername ?? ''])}` : null
+  const directoryScope = sessionId === null ? null : JSON.stringify([sessionId, recentFoldersKey])
   const [uploadMenuOpen, setUploadMenuOpen] = useState(false)
   const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set())
   const [lastClickedFile, setLastClickedFile] = useState<string | null>(null)
   const [rubberBand, setRubberBand] = useState<{ startX: number; startY: number; endX: number; endY: number } | null>(null)
   const [editor, setEditor] = useState<EditorState | null>(null)
   const codeEditorRef = useRef<CodeEditorHandle>(null)
+  const editorRequestRef = useRef(0)
+  const savingEditorIdRef = useRef<number | null>(null)
   const [contextMenu, setContextMenu] = useState<FileContextMenu | null>(null)
   const [clipboard, setClipboard] = useState<Clipboard | null>(null)
   const [operationLog, setOperationLog] = useState<{ lines: string[] } | null>(null)
@@ -208,7 +269,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
 
   // 收藏夹管理
   const [favorites, setFavorites] = useState<string[]>([])
-  const [showFavoritesDropdown, setShowFavoritesDropdown] = useState(false)
+  const [openFolderMenu, setOpenFolderMenu] = useState<'favorites' | 'recent' | null>(null)
 
   // ponytail：客户端文件名过滤，无需往返后端
   const filteredFiles = useMemo(() => {
@@ -258,9 +319,12 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
 
   // 从 SQLite 加载收藏夹
   useEffect(() => {
-    if (sessionId) {
-      invoke<string[]>('fb_favorites_list', { sessionId }).then(setFavorites).catch(() => {})
-    }
+    if (!sessionId) return
+    let cancelled = false
+    invoke<string[]>('fb_favorites_list', { sessionId }).then(paths => {
+      if (!cancelled) setFavorites(paths)
+    }).catch(() => {})
+    return () => { cancelled = true }
   }, [sessionId])
 
   const addFavorite = useCallback((path: string) => {
@@ -291,75 +355,134 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     }
   }, [addFavorite, isFavorite, removeFavorite])
 
-  const navigateTo = useCallback(async (path: string, forceRefresh?: boolean) => {
-    if (!sessionId) return
+  useLayoutEffect(() => {
+    activeDirectoryScopeRef.current = directoryScope
+    initializedRef.current = false
+    directoryPendingRef.current = false
+    committedDirectoryRef.current = null
+    recentFoldersRef.current = readRecentFolders(recentFoldersKey)
+    setRecentFolders(recentFoldersRef.current)
+    setDirectoryHistory({ paths: [], index: -1 })
+    setCurrentPath('/')
+    setPathInputValue('/')
+    setFiles([])
+    setCacheTime(0)
+    setLoading(directoryScope !== null)
+    setFavorites([])
+    setSelectedFiles(new Set())
+    setLastClickedFile(null)
+    setSearchQuery('')
+    setClipboard(null)
+    setContextMenu(null)
+    setBgContextMenu(null)
+    setOpenFolderMenu(null)
+    return () => {
+      activeDirectoryScopeRef.current = null
+      directoryRequestRef.current += 1
+    }
+  }, [directoryScope, recentFoldersKey])
+
+  const navigateTo = useCallback(async (path: string, options: DirectoryNavigationOptions = {}) => {
+    if (!sessionId || activeDirectoryScopeRef.current !== directoryScope) return
+    const { forceRefresh, historyIndex, reportError = true, keepPathInputOnError, backgroundRefresh } = options
+    const absolutePath = path.startsWith('/')
+      ? path
+      : currentPath === '/' ? `/${path}` : `${currentPath}/${path}`
+    const resolvedPath = absolutePath.replace(/\/+$/, '') || '/'
+    if (backgroundRefresh && (directoryPendingRef.current || committedDirectoryRef.current?.path !== resolvedPath)) return
+
+    const request = ++directoryRequestRef.current
+    directoryPendingRef.current = true
     setSearchQuery('')
     setSelectedFiles(new Set())
     setLastClickedFile(null)
-    const resolvedPath = path.startsWith('/')
-      ? path
-      : currentPath === '/' ? `/${path}` : `${currentPath}/${path}`
+    setContextMenu(null)
+    setBgContextMenu(null)
 
-    // ponytail：SWR：立即显示缓存，并在后台重新验证
     let cachedJson: string | null = null
     if (!forceRefresh) {
       try {
         const result = await invoke<[string, number] | null>('fb_cache_get', { sessionId, path: resolvedPath })
+        if (request !== directoryRequestRef.current) return
         if (result) {
+          const cached: FileEntry[] = JSON.parse(result[0])
+          cached.sort((a, b) => a.isDir !== b.isDir ? (a.isDir ? -1 : 1) : a.name.localeCompare(b.name))
           cachedJson = result[0]
+          setFiles(cached)
+          setCurrentPath(resolvedPath)
+          setPathInputValue(resolvedPath)
           setCacheTime(result[1])
         }
-      } catch { /* 忽略 */ }
+      } catch {}
     }
+    if (request !== directoryRequestRef.current) return
 
-    if (cachedJson) {
-      try {
-        const cached: FileEntry[] = JSON.parse(cachedJson)
-        cached.sort((a, b) => a.isDir !== b.isDir ? (a.isDir ? -1 : 1) : a.name.localeCompare(b.name))
-        setFiles(cached)
-        setCurrentPath(resolvedPath)
-        setPathInputValue(resolvedPath)
-      } catch { /* 缓存无效，继续加载 */ }
-    }
-
-    setLoading(!cachedJson) // 仅在没有缓存时显示加载指示器
+    setLoading(!cachedJson)
     try {
       const json = await invoke<string>('ssh_list_dir', { sessionId, path: resolvedPath })
-      let entries: FileEntry[] = JSON.parse(json)
+      if (request !== directoryRequestRef.current) return
+      const entries: FileEntry[] = JSON.parse(json)
       entries.sort((a, b) => {
         if (a.isDir !== b.isDir) return a.isDir ? -1 : 1
         return a.name.localeCompare(b.name)
       })
-      // ponytail：数据变化或强制刷新时更新 UI 和缓存，否则仅更新时间戳
+      const timestamp = Date.now()
+      committedDirectoryRef.current = { path: resolvedPath, entries, timestamp }
+      setFiles(entries)
+      setCurrentPath(resolvedPath)
+      setPathInputValue(resolvedPath)
+      setCacheTime(timestamp)
+      setDirectoryHistory(previous => {
+        if (historyIndex !== undefined && previous.paths[historyIndex] === resolvedPath) {
+          return { ...previous, index: historyIndex }
+        }
+        if (previous.paths[previous.index] === resolvedPath) return previous
+        const paths = [...previous.paths.slice(0, previous.index + 1), resolvedPath].slice(-MAX_DIRECTORY_HISTORY)
+        return { paths, index: paths.length - 1 }
+      })
+      const previousRecent = readRecentFolders(recentFoldersKey, recentFoldersRef.current)
+      if (!backgroundRefresh && previousRecent[0] !== resolvedPath) {
+        const recent = [resolvedPath, ...previousRecent.filter(value => value !== resolvedPath)].slice(0, MAX_RECENT_FOLDERS)
+        recentFoldersRef.current = recent
+        setRecentFolders(recent)
+        if (recentFoldersKey) {
+          try { localStorage.setItem(recentFoldersKey, JSON.stringify(recent)) } catch {}
+        }
+      }
+
       if (json !== cachedJson || forceRefresh) {
-        setFiles(entries)
-        setCurrentPath(resolvedPath)
-        setPathInputValue(resolvedPath)
         invoke('fb_cache_put', { sessionId, path: resolvedPath, data: json, fileCount: entries.length }).catch(() => {})
-        setCacheTime(Date.now())
       } else {
-        // ponytail：数据未变化，仅刷新缓存时间戳
         invoke('fb_cache_touch', { sessionId, path: resolvedPath }).catch(() => {})
-        setCacheTime(Date.now())
       }
       if (connHost) invoke('ui_state_set', { key: `fb_path_${connHost}`, value: resolvedPath }).catch(() => {})
-      
     } catch (e) {
+      if (request !== directoryRequestRef.current) return
+      const restored = committedDirectoryRef.current
+      setFiles(restored?.entries ?? [])
+      setCurrentPath(restored?.path ?? '/')
+      if (!keepPathInputOnError) setPathInputValue(restored?.path ?? '/')
+      setCacheTime(restored?.timestamp ?? 0)
+      if (reportError) showToast(t('files.dirNotFound', { path: resolvedPath }), 'error')
       console.error('list_dir error:', e)
       return false
     } finally {
-      setLoading(false)
+      if (request === directoryRequestRef.current) {
+        directoryPendingRef.current = false
+        setLoading(false)
+      }
     }
     return true
-  }, [sessionId, currentPath, connHost])
+  }, [sessionId, directoryScope, currentPath, connHost, recentFoldersKey, showToast, t])
 
+  const refreshVisibleDirectory = useCallback((path: string) => navigateTo(path, { backgroundRefresh: true }), [navigateTo])
 
   useImperativeHandle(ref, () => ({
     jumpToPath: (path: string) => navigateTo(path),
-    refreshCurrentDirectory: () => navigateTo(currentPath),
+    refreshCurrentDirectory: () => refreshVisibleDirectory(currentPath),
     // ponytail：暴露 focus()，使父组件切换标签页时可以将焦点移到这里，修复键盘快捷键问题
     focus: () => fileBrowserRef.current?.focus()
-  }), [navigateTo, currentPath])
+  }), [navigateTo, refreshVisibleDirectory, currentPath])
 
   // 获取当前目录中的唯一文件名
   const getUniqueName = useCallback((name: string) => {
@@ -420,7 +543,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
         setTimeout(() => {
           setDownloadProgress(null)
           setDownloadDialog(null)
-          navigateTo(currentPath)
+          refreshVisibleDirectory(currentPath)
         }, 800)
       } else if (e.payload.status === 'error') {
         showToast(t('files.downloadFailed', { error: e.payload.error || 'unknown' }), 'error')
@@ -428,7 +551,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
       }
     })
     return () => { unlisten.then(f => f()) }
-  }, [currentPath, navigateTo, showToast]) // eslint-disable-line
+  }, [currentPath, refreshVisibleDirectory, showToast]) // eslint-disable-line
 
   // 监听归档进度事件
   useEffect(() => {
@@ -575,8 +698,8 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
 
     if (uploadFiles.length === 0) return
     onStartUpload?.(uploadFiles)
-    navigateTo(currentPath)
-  }, [sessionId, currentPath, checkDirReady, getUniqueName, navigateTo, showToast, showConflict, onStartUpload])
+    refreshVisibleDirectory(currentPath)
+  }, [sessionId, currentPath, checkDirReady, getUniqueName, refreshVisibleDirectory, showToast, showConflict, onStartUpload])
 
   // ponytail：共享文件夹上传逻辑，创建目录并按相对路径上传文件
   const uploadFolderFiles = useCallback(async (files: { file: File; relPath: string }[], extraDirs: string[] = []) => {
@@ -604,8 +727,8 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     if (uploadList.length > 0) {
       onStartUpload?.(uploadList)
     }
-    navigateTo(currentPath)
-  }, [sessionId, currentPath, navigateTo, onStartUpload])
+    refreshVisibleDirectory(currentPath)
+  }, [sessionId, currentPath, refreshVisibleDirectory, onStartUpload])
 
   // ponytail：递归遍历拖放得到的 FileSystemDirectoryEntry
   const readEntries = (reader: FileSystemDirectoryReader): Promise<FileSystemEntry[]> =>
@@ -679,9 +802,9 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     input.value = ''
     if (uploadFiles.length > 0) {
       onStartUpload?.(uploadFiles)
-      navigateTo(currentPath)
+      refreshVisibleDirectory(currentPath)
     }
-  }, [currentPath, navigateTo, onStartUpload])
+  }, [currentPath, refreshVisibleDirectory, onStartUpload])
 
   // 点击外部时关闭上传菜单
   useEffect(() => {
@@ -762,34 +885,37 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
 
   useEffect(() => {
     if (!sessionId) return
-    // 使用 jumpToPath 属性导航（值变化时触发）
     if (jumpToPath) {
-      setLoading(true)
-      navigateTo(jumpToPath)
       initializedRef.current = true
+      const needsFallback = !committedDirectoryRef.current
+      void navigateTo(jumpToPath, { forceRefresh: needsFallback }).then(ok => {
+        if (ok === false && needsFallback && jumpToPath !== '/') {
+          void navigateTo('/', { forceRefresh: true, reportError: false })
+        }
+      })
       return
     }
-    // 如果尚未初始化，则在首次挂载时恢复保存的路径
-    if (!initializedRef.current && !loading) {
-      setLoading(true)
+    if (!initializedRef.current) {
       initializedRef.current = true
+      const request = directoryRequestRef.current
       ;(async () => {
         const saved = connHost ? await invoke<string>('ui_state_get', { key: `fb_path_${connHost}` }).catch(() => '') : ''
+        if (request !== directoryRequestRef.current) return
         const target = saved || await invoke<string>('ssh_get_cwd', { sessionId }).catch(() => '/root')
-        const ok = await navigateTo(target, true)
-        // ponytail：保存的路径可能不存在，回退到 /
-        if (!ok && target !== '/') {
-          await navigateTo('/', true)
+        if (request !== directoryRequestRef.current) return
+        const ok = await navigateTo(target || '/', { forceRefresh: true, reportError: target === '/' })
+        if (ok === false && target !== '/') {
+          await navigateTo('/', { forceRefresh: true })
         }
       })()
     }
-  }, [sessionId, jumpToPath]) // eslint-disable-line
+  }, [sessionId, directoryScope, jumpToPath]) // eslint-disable-line
 
   // 点击外部时关闭建议列表
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (favoritesDropdownRef.current && !favoritesDropdownRef.current.contains(e.target as Node)) {
-        setShowFavoritesDropdown(false)
+        setOpenFolderMenu(null)
       }
     }
     document.addEventListener('mousedown', handleClickOutside)
@@ -798,16 +924,23 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
 
   // 编辑路径：验证后跳转
   const handleGoToPath = async () => {
-    if (!sessionId) return
     const p = pathInputValue.trim() || '/'
     const target = p.startsWith('/') ? p : '/' + p
+    await navigateTo(target, { keepPathInputOnError: true })
+  }
+
+  const moveInDirectoryHistory = (direction: -1 | 1) => {
+    const index = directoryHistory.index + direction
+    const path = directoryHistory.paths[index]
+    if (path) void navigateTo(path, { historyIndex: index })
+  }
+
+  const copyRemotePaths = async (paths: string[]) => {
     try {
-      await invoke<string>('ssh_list_dir', { sessionId, path: target })
-      // 路径存在，执行导航
-      navigateTo(target)
-    } catch {
-      showToast(t('files.dirNotFound', { path: target }), 'error')
-      // 保持输入框打开，内容不变
+      await navigator.clipboard.writeText(paths.join('\n'))
+      showToast(t('files.remotePathCopied'), 'success')
+    } catch (error) {
+      showToast(t('files.copyRemotePathFailed', { error: String(error) }), 'error')
     }
   }
 
@@ -898,7 +1031,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
         if (fail === 0) showToast(t('files.movedItems', { count: ok }), 'success')
         else showToast(t('files.moveFailed', { ok, fail }), 'error')
         setSelectedFiles(new Set())
-        navigateTo(currentPath)
+        refreshVisibleDirectory(currentPath)
       } else {
         // 在本地数组中重新排序文件
         setFiles(prev => {
@@ -919,7 +1052,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
       window.removeEventListener('mousemove', onMouseMove)
       window.removeEventListener('mouseup', onMouseUp)
     }
-  }, [sessionId, currentPath, showToast, navigateTo, selectedFiles, files])
+  }, [sessionId, currentPath, showToast, refreshVisibleDirectory, selectedFiles, files])
 
   const handleItemClick = (entry: FileEntry, e: React.MouseEvent) => {
     if (e.ctrlKey || e.metaKey) {
@@ -974,43 +1107,95 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     }
   }
 
-  const openEditor = async (entry: FileEntry) => {
+  useLayoutEffect(() => {
+    setConfirmDialog(null)
+    return () => { editorRequestRef.current += 1 }
+  }, [sessionId])
+
+  const openEditor = async (entry: FileEntry, view: 'table' | 'source' = 'table', discardChanges = false) => {
+    if (!sessionId || (editor?.sessionId === sessionId && editor.saving)) return
     // ponytail：允许所有不超过 3 MB 的文件，不限制格式
     if (entry.size > MAX_EDITABLE_SIZE) {
       showToast(t('files.binaryOrLarge'), 'info')
       return
     }
-    const filePath = currentPath === '/' ? `/${entry.name}` : `${currentPath}/${entry.name}`
+    const filePath = resolvePath(entry)
+    if (editor?.sessionId === sessionId && editor.path === filePath) {
+      setEditor(prev => prev && { ...prev, minimized: false })
+      if (editor.delimited && editor.delimited.view !== view) switchEditorView(view)
+      return
+    }
+    if (editor?.dirty && !discardChanges) {
+      showConfirm(t('files.unsavedChanges'), () => { void openEditor(entry, view, true) })
+      return
+    }
+    const id = ++editorRequestRef.current
+    setEditor(null)
     try {
       const content = await invoke<string>('ssh_read_file', { sessionId, path: filePath })
+      if (id !== editorRequestRef.current) return
+      const extension = getFileExtension(entry.name)
+      const preferredDelimiter = extension === 'csv' ? ',' : extension === 'tsv' ? '\t' : null
       setEditor({
+        id,
+        sessionId,
         path: filePath,
         name: entry.name,
         initialContent: content,
         language: detectLanguage(filePath, content),
         dirty: false,
         saving: false,
+        delimited: preferredDelimiter ? {
+          preferredDelimiter,
+          view,
+          tableContent: view === 'table' ? content : null,
+          sourceOpened: view === 'source',
+        } : undefined,
       })
     } catch (e) {
+      if (id !== editorRequestRef.current) return
       console.error('read_file error:', e)
       showToast(t('files.readFailed', { error: e }), 'error')
     }
   }
 
+  const switchEditorView = (view: 'table' | 'source') => {
+    const delimited = editor?.delimited
+    if (!delimited || delimited.view === view) return
+    const tableContent = view === 'table'
+      ? codeEditorRef.current?.getContent() ?? editor.initialContent
+      : delimited.tableContent
+    setEditor(prev => prev && {
+      ...prev,
+      delimited: { ...delimited, view, tableContent, sourceOpened: true },
+    })
+  }
+
+  const closeEditor = () => {
+    if (editor?.dirty) {
+      showConfirm(t('files.unsavedChanges'), () => setEditor(null))
+      return
+    }
+    setEditor(null)
+  }
+
   const handleSaveFile = async () => {
     const editorHandle = codeEditorRef.current
-    if (!editor || !sessionId || !editorHandle || editor.saving) return
-    const { path, name } = editor
+    if (!editor?.dirty || !sessionId || editor.sessionId !== sessionId || !editorHandle ||
+        editor.saving || savingEditorIdRef.current === editor.id) return
+    const { id, path, name } = editor
     const content = editorHandle.getContent()
+    savingEditorIdRef.current = id
     setEditor(prev => prev && { ...prev, saving: true })
     try {
       await invoke('ssh_write_file', { sessionId, path, content })
-      editorHandle.markSaved(content)
+      if (codeEditorRef.current === editorHandle) editorHandle.markSaved(content)
       showToast(t('files.savedFile', { name }), 'success')
     } catch (e) {
       showToast(t('files.saveFailedMsg', { error: e }), 'error')
     } finally {
-      setEditor(prev => prev && { ...prev, saving: false })
+      if (savingEditorIdRef.current === id) savingEditorIdRef.current = null
+      setEditor(prev => prev?.id === id ? { ...prev, saving: false } : prev)
     }
   }
 
@@ -1059,7 +1244,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
 
         showToast(t('files.deletedItems', { count: entries.length }), 'success')
         setSelectedFiles(new Set())
-        navigateTo(currentPath)
+        refreshVisibleDirectory(currentPath)
       } catch (e) {
         showToast(`Delete failed: ${e}`, 'error')
       }
@@ -1073,7 +1258,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
       try {
         await invoke('ssh_write_file', { sessionId, path: filePath, content: '' })
         showToast(t('files.createdFile', { name }), 'success')
-        navigateTo(currentPath)
+        refreshVisibleDirectory(currentPath)
       } catch (e) {
         showToast(t('files.createFailed', { error: e }), 'error')
       }
@@ -1087,7 +1272,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
       try {
         await invoke('ssh_create_dir', { sessionId, path: dirPath })
         showToast(t('files.createdFolder', { name }), 'success')
-        navigateTo(currentPath)
+        refreshVisibleDirectory(currentPath)
       } catch (e) {
         showToast(t('files.createFolderFailed', { error: e }), 'error')
       }
@@ -1181,7 +1366,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
         }
         if (clipboard.mode === 'cut') setClipboard(null)
         showToast(t('files.pastedItems', { count: success }), 'success')
-        navigateTo(currentPath)
+        refreshVisibleDirectory(currentPath)
         return
       } catch (e) {
         // 出错时回退到逐个操作
@@ -1244,7 +1429,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     if (clipboard.mode === 'cut') setClipboard(null)
     if (fail === 0) showToast(t('files.pastedItems', { count: success }), 'success')
     else showToast(t('files.pasteFailed', { ok: success, fail }), 'error')
-    navigateTo(currentPath)
+    refreshVisibleDirectory(currentPath)
   }
 
   const handleRename = (entry: FileEntry) => {
@@ -1255,7 +1440,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
       try {
         await invoke('ssh_rename_file', { sessionId, oldPath, newPath })
         showToast(t('files.renamedTo', { name: newName }), 'success')
-        navigateTo(currentPath)
+        refreshVisibleDirectory(currentPath)
       } catch (e) {
         showToast(t('files.renameFailed', { error: e }), 'error')
       }
@@ -1306,7 +1491,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
       setDownloadProgress(null)
       setDownloadDialog(null)
       // 刷新目录以显示下载的文件
-      navigateTo(currentPath)
+      refreshVisibleDirectory(currentPath)
     } catch (e) {
       showToast(t('files.downloadError', { error: e }), 'error')
       setDownloadProgress(null)
@@ -1354,7 +1539,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
         showToast(t('files.permChanged', { name: permissionDialog.names[0], mode: permissionDialog.mode }), 'success')
       }
       setPermissionDialog(null)
-      navigateTo(currentPath)
+      refreshVisibleDirectory(currentPath)
     } catch (e) {
       showToast(t('files.permFailed', { error: e }), 'error')
     }
@@ -1427,7 +1612,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     try {
       await invoke('ssh_compress', { sessionId, paths, output: outputPath, format })
       showToast(t('files.archiveCreated', { name: outputName }), 'success')
-      navigateTo(currentPath)
+      refreshVisibleDirectory(currentPath)
     } catch (e) {
       setArchiveProgress(prev => prev ? { ...prev, logs: [...prev.logs, `Error: ${e}`], done: true } : null)
       showToast(t('files.compressFailed', { error: e }), 'error')
@@ -1447,7 +1632,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
         await invoke('ssh_extract', { sessionId, archivePath, destDir })
 
         showToast(t('files.extracted', { name: entry.name, dest: destDir }), 'success')
-        navigateTo(currentPath)
+        refreshVisibleDirectory(currentPath)
       } catch (e) {
         setArchiveProgress(prev => prev ? { ...prev, logs: [...prev.logs, `Error: ${e}`], done: true } : null)
         showToast(t('files.extractFailed', { error: e }), 'error')
@@ -1464,6 +1649,15 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     }
     setContextMenu({ x: e.clientX, y: e.clientY, entry })
   }
+
+  useLayoutEffect(() => {
+    for (const [menu, position] of [[menuRef.current, contextMenu], [bgMenuRef.current, bgContextMenu]] as const) {
+      if (!menu || !position) continue
+      const { width, height } = menu.getBoundingClientRect()
+      menu.style.left = `${Math.max(0, Math.min(position.x, window.innerWidth - width - 8))}px`
+      menu.style.top = `${Math.max(0, Math.min(position.y, window.innerHeight - height - 8))}px`
+    }
+  }, [contextMenu, bgContextMenu, sessionId])
 
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
@@ -1484,15 +1678,22 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
   // 仅在焦点位于 FileBrowser 组件内时拦截
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // 检查事件目标是否位于 FileBrowser 组件内
-      const target = e.target as Node
-      if (!fileBrowserRef.current || !fileBrowserRef.current.contains(target)) {
-        return // 焦点在 FileBrowser 外部时不拦截
+      const el = e.target
+      if (e.defaultPrevented || !(el instanceof HTMLElement) || !fileBrowserRef.current?.contains(el)) return
+      if (el.closest('.fb-dialog-overlay, input, textarea, select') || el.isContentEditable) return
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault()
+        moveInDirectoryHistory(e.key === 'ArrowLeft' ? -1 : 1)
+        return
       }
-      // 焦点位于可编辑元素时不拦截快捷键
-      const el = e.target as HTMLElement
-      if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable) return
-      
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'c') {
+        e.preventDefault()
+        const selected = getSelectedEntries()
+        if (selected.length) void copyRemotePaths(selected.map(resolvePath))
+        else if (directoryHistory.paths[directoryHistory.index] === currentPath) void copyRemotePaths([currentPath])
+        return
+      }
       if (e.key === 'F5') {
         e.preventDefault()
         navigateTo(currentPath)
@@ -1520,7 +1721,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
         e.preventDefault()
         goUp()
       }
-      if (e.key === 'Enter' && selectedFiles.size === 1) {
+      if (e.key === 'Enter' && selectedFiles.size === 1 && !el.closest('button')) {
         e.preventDefault()
         const entry = files.find(f => f.name === [...selectedFiles][0])
         if (entry) handleItemDoubleClick(entry)
@@ -1528,7 +1729,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [currentPath, selectedFiles, files, navigateTo]) // eslint-disable-line
+  }, [currentPath, selectedFiles, files, navigateTo, editor, directoryHistory, clipboard, resolvePath, getSelectedEntries, t]) // eslint-disable-line
 
   const goUp = () => {
     if (currentPath === '/') return
@@ -1598,15 +1799,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     onDrop: onDropWrapper,
   }
 
-  if (!sessionId) {
-    return (
-      <div className="file-browser fb-not-connected">
-        <div className="fb-not-connected-msg">{t('files.notConnected')}</div>
-      </div>
-    )
-  }
-
-  return (
+  const browserContent = sessionId ? (
     <div
       ref={fileBrowserRef}
       tabIndex={-1}
@@ -1659,10 +1852,32 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
 
       {/* 工具栏 */}
       <div className="fb-toolbar">
-        <button className="fb-btn" onClick={goUp} disabled={currentPath === '/'} title={t('files.goUp')}>
+        <button
+          type="button"
+          className="fb-btn fb-history-back"
+          onClick={() => moveInDirectoryHistory(-1)}
+          disabled={directoryHistory.index < 1}
+          aria-label={t('files.goBack')}
+          aria-keyshortcuts="Alt+ArrowLeft"
+          title={`${t('files.goBack')} (Alt+←)`}
+        >
           <BackIcon />
         </button>
-        <button className="fb-btn" onClick={() => navigateTo(currentPath, true)} title={t('files.refresh')}>
+        <button
+          type="button"
+          className="fb-btn fb-history-forward"
+          onClick={() => moveInDirectoryHistory(1)}
+          disabled={directoryHistory.index >= directoryHistory.paths.length - 1}
+          aria-label={t('files.goForward')}
+          aria-keyshortcuts="Alt+ArrowRight"
+          title={`${t('files.goForward')} (Alt+→)`}
+        >
+          <BackIcon />
+        </button>
+        <button type="button" className="fb-btn fb-up-button" onClick={goUp} disabled={currentPath === '/'} title={t('files.goUp')} aria-label={t('files.goUp')}>
+          <BackIcon />
+        </button>
+        <button type="button" className="fb-btn" onClick={() => navigateTo(currentPath, { forceRefresh: true })} title={t('files.refresh')} aria-label={t('files.refresh')}>
           <RefreshIcon />
         </button>
 
@@ -1681,17 +1896,55 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
             }}
             onFocus={() => setPathInputValue(currentPath)}
           />
-          <div className="fb-bookmarks" ref={favoritesDropdownRef}>
+          <button
+            type="button"
+            className="fb-btn fb-copy-current-path"
+            onClick={() => { void copyRemotePaths([currentPath]) }}
+            disabled={directoryHistory.paths[directoryHistory.index] !== currentPath}
+            title={t('files.copyRemotePath')}
+            aria-label={t('files.copyRemotePath')}
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+              <rect x="8" y="8" width="12" height="12" rx="2" />
+              <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
+            </svg>
+          </button>
+          <div
+            className="fb-bookmarks fb-folder-menus"
+            ref={favoritesDropdownRef}
+            onKeyDown={event => {
+              if (event.key !== 'Escape' || !openFolderMenu) return
+              event.preventDefault()
+              const trigger = openFolderMenu === 'recent' ? '.fb-recent-button' : '.fb-btn-favorites'
+              event.currentTarget.querySelector<HTMLButtonElement>(trigger)?.focus()
+              setOpenFolderMenu(null)
+            }}
+          >
             <button
+              type="button"
               className="fb-btn fb-btn-favorites"
-              onClick={() => setShowFavoritesDropdown(!showFavoritesDropdown)}
+              onClick={() => setOpenFolderMenu(openFolderMenu === 'favorites' ? null : 'favorites')}
               title={t('files.favorites')}
-              aria-expanded={showFavoritesDropdown}
+              aria-expanded={openFolderMenu === 'favorites'}
               aria-haspopup="menu"
             >
               {t('files.favorites')}
             </button>
-            {showFavoritesDropdown && (
+            <button
+              type="button"
+              className="fb-btn fb-recent-button"
+              onClick={() => {
+                recentFoldersRef.current = readRecentFolders(recentFoldersKey, recentFoldersRef.current)
+                setRecentFolders(recentFoldersRef.current)
+                setOpenFolderMenu(openFolderMenu === 'recent' ? null : 'recent')
+              }}
+              title={t('files.recentFolders')}
+              aria-label={t('files.recentFolders')}
+              aria-expanded={openFolderMenu === 'recent'}
+            >
+              <Icon name="clock" />
+            </button>
+            {openFolderMenu === 'favorites' && (
               <div className="fb-favorites-dropdown" role="menu">
                 {favorites.length === 0 ? (
                   <div className="fb-favorite-empty">
@@ -1705,7 +1958,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
                       role="menuitem"
                       onClick={() => {
                         navigateTo(path)
-                        setShowFavoritesDropdown(false)
+                        setOpenFolderMenu(null)
                       }}
                     >
                       <span className="fb-favorite-path">{path}</span>
@@ -1722,6 +1975,27 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
                     </div>
                   ))
                 )}
+              </div>
+            )}
+            {openFolderMenu === 'recent' && (
+              <div className="fb-favorites-dropdown fb-recent-dropdown" role="group" aria-label={t('files.recentFolders')}>
+                {recentFolders.length === 0 && <div className="fb-favorite-empty">{t('files.noRecentFolders')}</div>}
+                {recentFolders.map(path => (
+                  <button
+                    key={path}
+                    type="button"
+                    className="fb-favorite-item fb-recent-item"
+                    title={path}
+                    aria-current={path === currentPath ? 'location' : undefined}
+                    onClick={() => {
+                      setOpenFolderMenu(null)
+                      void navigateTo(path)
+                    }}
+                  >
+                    <Icon name="folder" size={14} />
+                    <span className="fb-favorite-path">{path}</span>
+                  </button>
+                ))}
               </div>
             )}
           </div>
@@ -1774,7 +2048,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
             <div className="fb-empty">{searchQuery ? t('files.noSearchResults') : t('files.emptyDir')}</div>
             <button
               className="fb-btn fb-refresh-empty"
-              onClick={() => navigateTo(currentPath, true)}
+              onClick={() => navigateTo(currentPath, { forceRefresh: true })}
               title={t('files.refresh')}
             >
               <RefreshIcon /> {t('files.refresh')}
@@ -1840,74 +2114,6 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
         </span>}
       </div>
 
-      {/* 编辑器弹窗 */}
-      {editor && (
-        <div className={`fb-editor-overlay ${editor.minimized ? 'minimized' : ''}`} onClick={() => {
-          if (editor.minimized) {
-            setEditor({ ...editor, minimized: false })
-            return
-          }
-          if (editor.dirty) {
-            showConfirm(t('files.unsavedChanges'), () => setEditor(null))
-            return
-          }
-          setEditor(null)
-        }}>
-          <div className={`fb-editor ${editor.maximized ? 'maximized' : ''} ${editor.minimized ? 'minimized' : ''}`} onClick={(e) => e.stopPropagation()}>
-            <div className="fb-editor-header">
-              <span className="fb-editor-title">{editor.dirty ? '● ' : ''}{editor.name} — {editor.path}</span>
-              <div className="fb-editor-actions">
-                {!editor.minimized && (
-                  <select
-                    className="fb-editor-lang"
-                    value={editor.language}
-                    title={t('files.editorLanguage')}
-                    onChange={(e) => {
-                      const language = e.target.value as LanguageId
-                      setEditor(prev => prev && { ...prev, language })
-                    }}
-                  >
-                    {LANGUAGES.map(lang => (
-                      <option key={lang.id} value={lang.id}>
-                        {lang.id === 'plain' ? t('files.plainText') : lang.label}
-                      </option>
-                    ))}
-                  </select>
-                )}
-                <button
-                  className="fb-editor-btn save"
-                  onClick={handleSaveFile}
-                  disabled={editor.saving || !editor.dirty}
-                >
-                  {editor.saving ? t('common.saving') : t('common.save')}
-                </button>
-                <button className="fb-editor-btn minimize" onClick={() => setEditor({ ...editor, minimized: true })} title={t('files.minimize')}>—</button>
-                <button className="fb-editor-btn maximize" onClick={() => setEditor({ ...editor, maximized: !editor.maximized })} title={editor.maximized ? t('files.restore') : t('files.maximize')}>
-                  {editor.maximized ? '❐' : '▢'}
-                </button>
-                <button className="fb-editor-btn close" onClick={() => {
-                  if (editor.dirty) {
-                    showConfirm(t('files.unsavedChanges'), () => setEditor(null))
-                    return
-                  }
-                  setEditor(null)
-                }}>✕</button>
-              </div>
-            </div>
-            {/* 最小化时只隐藏不卸载，保留撤销历史与光标位置 */}
-            <CodeEditor
-              key={editor.path}
-              ref={codeEditorRef}
-              className="fb-editor-content"
-              initialContent={editor.initialContent}
-              language={editor.language}
-              onDirtyChange={handleEditorDirtyChange}
-              onSave={handleSaveFile}
-            />
-          </div>
-        </div>
-      )}
-
       {/* 上下文菜单 */}
       {contextMenu && (
         <div
@@ -1932,7 +2138,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
             </>
           ) : (
             <div className="fb-context-item" onClick={() => {
-              openEditor(contextMenu.entry)
+              openEditor(contextMenu.entry, 'source')
               setContextMenu(null)
             }}>
               {t('files.edit')}
@@ -1945,6 +2151,15 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
           }}>
             {t('common.copy')}{selectedFiles.size > 1 ? ` (${selectedFiles.size})` : ''}
             <span className="fb-shortcut">Ctrl+C</span>
+          </div>
+          <div className="fb-context-item fb-copy-selected-path" onClick={() => {
+            const selected = getSelectedEntries()
+            const entries = selected.some(entry => entry.name === contextMenu.entry.name) ? selected : [contextMenu.entry]
+            void copyRemotePaths(entries.map(resolvePath))
+            setContextMenu(null)
+          }}>
+            {t('files.copyRemotePath')}
+            <span className="fb-shortcut">Ctrl+Shift+C</span>
           </div>
           <div className="fb-context-item" onClick={() => {
             handleCut()
@@ -2031,7 +2246,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
           style={{ left: bgContextMenu.x, top: bgContextMenu.y }}
         >
           <div className="fb-context-item" onClick={() => {
-            navigateTo(currentPath, true)
+            navigateTo(currentPath, { forceRefresh: true })
             setBgContextMenu(null)
           }}>
             {t('files.refresh')}
@@ -2054,6 +2269,12 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
             setBgContextMenu(null)
           }}>
             {t('files.cdHere')}
+          </div>
+          <div className="fb-context-item" onClick={() => {
+            void copyRemotePaths([currentPath])
+            setBgContextMenu(null)
+          }}>
+            {t('files.copyRemotePath')}
           </div>
           <div className="fb-context-divider" />
           <div className="fb-context-item" onClick={() => {
@@ -2507,6 +2728,114 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
         </span>
       </div>
     </div>
+  ) : (
+    <div className="file-browser fb-not-connected">
+      <div className="fb-not-connected-msg">{t('files.notConnected')}</div>
+    </div>
+  )
+
+  const editorSessionChanged = !!editor && editor.sessionId !== sessionId
+  const editorHidden = !sessionId || (editorSessionChanged && !editor?.dirty)
+
+  return (
+    <>
+      {browserContent}
+      {editor && (
+        <div className={`fb-editor-overlay ${editor.minimized ? 'minimized' : ''}`} hidden={editorHidden} onClick={closeEditor}>
+          <div
+            className={`fb-editor ${editor.maximized ? 'maximized' : ''} ${editor.minimized ? 'minimized' : ''}`}
+            role="dialog"
+            aria-label={editor.name}
+            aria-modal={!editor.minimized}
+            onClick={(e) => {
+              e.stopPropagation()
+              if (editor.minimized) setEditor(prev => prev && { ...prev, minimized: false })
+            }}
+            onKeyDown={(e) => {
+              const target = e.target
+              if (target instanceof HTMLInputElement && target.type === 'search' && target.value) return
+              if (e.key === 'Escape' && !e.defaultPrevented) {
+                e.preventDefault()
+                closeEditor()
+              }
+            }}
+          >
+            <div className="fb-editor-header">
+              <span className="fb-editor-title" title={editor.path}>{editor.dirty ? '● ' : ''}{editor.name} — {editor.path}</span>
+              <div className="fb-editor-actions">
+                {!editor.minimized && editor.delimited?.view !== 'table' && (
+                  <select
+                    className="fb-editor-lang"
+                    value={editor.language}
+                    aria-label={t('files.editorLanguage')}
+                    title={t('files.editorLanguage')}
+                    onChange={(e) => {
+                      const language = e.target.value as LanguageId
+                      setEditor(prev => prev && { ...prev, language })
+                    }}
+                  >
+                    {LANGUAGES.map(lang => (
+                      <option key={lang.id} value={lang.id}>
+                        {lang.id === 'plain' ? t('files.plainText') : lang.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {!editor.minimized && (editor.delimited?.view !== 'table' || editor.dirty) && (
+                  <button
+                    className="fb-editor-btn save"
+                    onClick={handleSaveFile}
+                    disabled={editorSessionChanged || editor.saving || !editor.dirty}
+                  >
+                    {editor.saving ? t('common.saving') : t('common.save')}
+                  </button>
+                )}
+                {editor.minimized ? (
+                  <button className="fb-editor-btn maximize" title={t('files.restore')} aria-label={t('files.restore')}>❐</button>
+                ) : (
+                  <>
+                    <button className="fb-editor-btn minimize" onClick={() => setEditor(prev => prev && { ...prev, minimized: true })} title={t('files.minimize')} aria-label={t('files.minimize')}>—</button>
+                    <button className="fb-editor-btn maximize" onClick={() => setEditor(prev => prev && { ...prev, maximized: !prev.maximized })} title={editor.maximized ? t('files.restore') : t('files.maximize')} aria-label={editor.maximized ? t('files.restore') : t('files.maximize')}>
+                      {editor.maximized ? '❐' : '▢'}
+                    </button>
+                  </>
+                )}
+                <button className="fb-editor-btn close" onClick={(e) => { e.stopPropagation(); closeEditor() }} title={t('common.close')} aria-label={t('common.close')}>✕</button>
+              </div>
+            </div>
+            {editorSessionChanged && !editor.minimized && (
+              <p className="fb-editor-notice" role="status">{t('files.editorSessionChanged')}</p>
+            )}
+            {editor.delimited && !editor.minimized && (
+              <div className="fb-editor-view-switch">
+                <button className="fb-editor-btn" aria-pressed={editor.delimited.view === 'table'} autoFocus={editor.delimited.view === 'table'} onClick={() => switchEditorView('table')}>
+                  {t('files.csvPreview.tableView')}
+                </button>
+                <button className="fb-editor-btn" aria-pressed={editor.delimited.view === 'source'} onClick={() => switchEditorView('source')}>
+                  {t('files.csvPreview.sourceView')}
+                </button>
+              </div>
+            )}
+            {editor.delimited && editor.delimited.tableContent !== null && (
+              <div key={`table-${editor.id}`} className="fb-editor-content fb-editor-preview" hidden={editor.minimized || editor.delimited.view !== 'table'}>
+                <DelimitedPreview content={editor.delimited.tableContent} preferredDelimiter={editor.delimited.preferredDelimiter} />
+              </div>
+            )}
+            {(!editor.delimited || editor.delimited.sourceOpened) && (
+              <CodeEditor
+                key={editor.id}
+                ref={codeEditorRef}
+                className="fb-editor-content"
+                hidden={editorHidden || editor.minimized || editor.delimited?.view === 'table'}
+                initialContent={editor.initialContent}
+                language={editor.language}
+                onDirtyChange={handleEditorDirtyChange}
+                onSave={handleSaveFile}
+              />
+            )}
+          </div>
+        </div>
+      )}
+    </>
   )
 })
-

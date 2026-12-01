@@ -1,9 +1,13 @@
 import { StreamLanguage, type StreamParser } from '@codemirror/language'
 import type { Extension } from '@codemirror/state'
+import { tags } from '@lezer/highlight'
 import type { LanguageId } from './languages'
 
 // 语言包按需动态加载，只有打开对应文件时才会下载
-const legacy = (parser: StreamParser<unknown>): Extension => StreamLanguage.define(parser)
+const legacy = (parser: StreamParser<unknown>): Extension => StreamLanguage.define({
+  ...parser,
+  tokenTable: { property: tags.propertyName, ...parser.tokenTable },
+})
 
 export async function loadLanguage(id: LanguageId): Promise<Extension> {
   switch (id) {
@@ -16,12 +20,28 @@ export async function loadLanguage(id: LanguageId): Promise<Extension> {
       return (await import('@codemirror/lang-html')).html()
     case 'css':
       return (await import('@codemirror/lang-css')).css()
+    case 'scss':
+      return legacy((await import('@codemirror/legacy-modes/mode/css')).sCSS)
+    case 'less':
+      return legacy((await import('@codemirror/legacy-modes/mode/css')).less)
     case 'javascript':
       return (await import('@codemirror/lang-javascript')).javascript({ jsx: true })
     case 'typescript':
       return (await import('@codemirror/lang-javascript')).javascript({ typescript: true, jsx: true })
     case 'json':
       return (await import('@codemirror/lang-json')).json()
+    case 'jsonc':
+    case 'jsonl': {
+      const { json } = await import('@codemirror/legacy-modes/mode/javascript')
+      return legacy({
+        ...json,
+        languageData: {
+          closeBrackets: { brackets: ['[', '{', '"'] },
+          indentOnInput: /^\s*[}\]]$/,
+          commentTokens: id === 'jsonc' ? { line: '//', block: { open: '/*', close: '*/' } } : undefined,
+        },
+      })
+    }
     case 'python':
       return (await import('@codemirror/lang-python')).python()
     case 'php':
@@ -52,6 +72,12 @@ export async function loadLanguage(id: LanguageId): Promise<Extension> {
       return legacy((await import('@codemirror/legacy-modes/mode/diff')).diff)
     case 'powershell':
       return legacy((await import('@codemirror/legacy-modes/mode/powershell')).powerShell)
+    case 'ruby':
+      return legacy((await import('@codemirror/legacy-modes/mode/ruby')).ruby)
+    case 'lua':
+      return legacy((await import('@codemirror/legacy-modes/mode/lua')).lua)
+    case 'cmake':
+      return legacy((await import('@codemirror/legacy-modes/mode/cmake')).cmake)
     case 'plain':
       return []
   }

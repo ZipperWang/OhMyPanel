@@ -10,9 +10,11 @@ import '@xterm/xterm/css/xterm.css'
 import './Terminal.css'
 import TerminalSearchBox from './TerminalSearchBox'
 import TerminalCommandPalette from './TerminalCommandPalette'
+import TerminalSnippets from './TerminalSnippets'
 import TerminalContextMenu, { type TerminalContextMenuItem } from './TerminalContextMenu'
 import TerminalConnectionOverlay from './TerminalConnectionOverlay'
 import { getPasteGuard, type TerminalAction } from './terminalActions'
+import { isTerminalSnippetCommand } from './terminalSnippetStore'
 import { subscribeTerminalOutput } from './terminalOutputBroker'
 import { ompTerminalTheme, terminalCssVariables, terminalSearchDecorations } from './terminalTheme'
 import type { TerminalConnectionState, TerminalDimensions } from './types'
@@ -44,6 +46,7 @@ export interface TerminalHandle {
   focus: () => void
   openSearch: () => void
   openCommandPalette: () => void
+  openSnippets: () => void
   copySelection: () => Promise<void>
   pasteFromClipboard: () => Promise<void>
   toggleFullscreen: () => Promise<void>
@@ -114,6 +117,7 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
   const [searchResult, setSearchResult] = useState({ resultIndex: -1, resultCount: 0 })
   const [invalidRegex, setInvalidRegex] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [snippetsOpen, setSnippetsOpen] = useState(false)
   const [contextMenu, setContextMenu] = useState<ContextMenuPosition | null>(null)
   const [pendingPaste, setPendingPaste] = useState<PendingPaste | null>(null)
   const [detailsOpen, setDetailsOpen] = useState(false)
@@ -202,12 +206,14 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
 
   const openSearch = useCallback(() => {
     setPaletteOpen(false)
+    setSnippetsOpen(false)
     setContextMenu(null)
     setDetailsOpen(false)
     setSearchOpen(true)
   }, [])
 
   const openCommandPalette = useCallback(() => {
+    setSnippetsOpen(false)
     setSearchOpen(false)
     setInvalidRegex(false)
     setSearchResult({ resultIndex: -1, resultCount: 0 })
@@ -222,6 +228,33 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
     setPaletteOpen(false)
     if (restoreTerminalFocus) requestAnimationFrame(focusTerminal)
   }, [focusTerminal])
+
+  const openSnippets = useCallback(() => {
+    if (!activeRef.current) return
+    setPaletteOpen(false)
+    setContextMenu(null)
+    setDetailsOpen(false)
+    setPendingPaste(null)
+    setSearchOpen(false)
+    setInvalidRegex(false)
+    setSearchResult({ resultIndex: -1, resultCount: 0 })
+    searchAddonRef.current?.clearDecorations()
+    termRef.current?.clearSelection()
+    setSnippetsOpen(true)
+  }, [])
+
+  const closeSnippets = useCallback(() => {
+    setSnippetsOpen(false)
+    requestAnimationFrame(focusTerminal)
+  }, [focusTerminal])
+
+  const insertSnippet = (command: string) => {
+    const term = termRef.current
+    if (!activeRef.current || !sidRef.current || connectionKindRef.current !== 'connected' ||
+        !term || !isTerminalSnippetCommand(command)) return
+    term.paste(command)
+    closeSnippets()
+  }
 
   const copySelection = useCallback(async () => {
     const term = termRef.current
@@ -302,6 +335,10 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
       closeCommandPalette()
       return true
     }
+    if (snippetsOpen) {
+      closeSnippets()
+      return true
+    }
     if (searchOpen) {
       closeSearch()
       return true
@@ -312,7 +349,7 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
       return true
     }
     return false
-  }, [closeCommandPalette, closeSearch, contextMenu, detailsOpen, focusTerminal, paletteOpen, pendingPaste, searchOpen])
+  }, [closeCommandPalette, closeSearch, closeSnippets, contextMenu, detailsOpen, focusTerminal, paletteOpen, pendingPaste, searchOpen, snippetsOpen])
 
   const handleShortcut = useCallback((event: KeyboardEvent) => {
     if (event.type !== 'keydown') return false
@@ -325,7 +362,7 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
       return true
     }
     if (event.key === 'Escape' && closeTransientUi()) return consume(() => {})
-    if (pendingPaste || detailsOpen || paletteOpen || searchOpen || contextMenu) return consume(() => {})
+    if (pendingPaste || detailsOpen || paletteOpen || snippetsOpen || searchOpen || contextMenu) return consume(() => {})
     if (!modifier) {
       if (event.altKey && event.key === 'Enter') return consume(toggleFullscreen)
       return false
@@ -344,7 +381,7 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
     if (event.key === '-') return consume(() => changeFontSize('decrease'))
     if (event.key === '0') return consume(() => changeFontSize('reset'))
     return false
-  }, [changeFontSize, closeTransientUi, contextMenu, copySelection, detailsOpen, openCommandPalette, openSearch, paletteOpen, pasteFromClipboard, pendingPaste, searchOpen, toggleFullscreen])
+  }, [changeFontSize, closeTransientUi, contextMenu, copySelection, detailsOpen, openCommandPalette, openSearch, paletteOpen, pasteFromClipboard, pendingPaste, searchOpen, snippetsOpen, toggleFullscreen])
 
   const shortcutRef = useRef(handleShortcut)
   shortcutRef.current = handleShortcut
@@ -435,7 +472,10 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
   }, [sessionId])
 
   useEffect(() => {
-    if (!isActive) return
+    if (!isActive) {
+      setSnippetsOpen(false)
+      return
+    }
     const handler = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
       const terminalWindow = windowRef.current
@@ -529,6 +569,7 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
     { id: 'next-session', label: t('terminal.actions.nextSession'), shortcut: 'Ctrl+Tab', disabled: !onNextSession, run: () => onNextSession?.() },
     { id: 'previous-session', label: t('terminal.actions.previousSession'), shortcut: 'Ctrl+Shift+Tab', disabled: !onPreviousSession, run: () => onPreviousSession?.() },
     { id: 'search', label: t('terminal.actions.searchOutput'), shortcut: 'Ctrl+Shift+F', restoreTerminalFocus: false, run: openSearch },
+    { id: 'snippets', label: t('terminal.snippets.title'), restoreTerminalFocus: false, run: openSnippets },
     { id: 'clear-screen', label: t('terminal.actions.clearScreen'), shortcut: 'Ctrl+L', disabled: !sessionId || connectionState.kind !== 'connected', run: clearScreen },
     { id: 'clear-scrollback', label: t('terminal.actions.clearScrollback'), run: clearScrollback },
     { id: 'copy', label: t('terminal.actions.copySelection'), shortcut: 'Ctrl+Shift+C', disabled: !selectionAvailable, restoreTerminalFocus: false, run: copySelection },
@@ -539,20 +580,21 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
     { id: 'fullscreen', label: isFullscreen ? t('terminal.actions.exitFullscreen') : t('terminal.actions.enterFullscreen'), shortcut: 'Alt+Enter', run: toggleFullscreen },
     { id: 'connection-settings', label: t('terminal.actions.connectionSettings'), disabled: !onOpenConnectionSettings, restoreTerminalFocus: false, run: () => onOpenConnectionSettings?.() },
     { id: 'connection-details', label: t('terminal.actions.connectionDetails'), restoreTerminalFocus: false, run: () => setDetailsOpen(true) },
-  ], [changeFontSize, clearScreen, clearScrollback, connectionState.kind, copySelection, isFullscreen, onCloseOtherSessions, onCloseSession, onDuplicateSession, onNewSession, onNextSession, onOpenConnectionSettings, onPreviousSession, onReconnect, openSearch, pasteFromClipboard, selectionAvailable, sessionId, t, toggleFullscreen])
+  ], [changeFontSize, clearScreen, clearScrollback, connectionState.kind, copySelection, isFullscreen, onCloseOtherSessions, onCloseSession, onDuplicateSession, onNewSession, onNextSession, onOpenConnectionSettings, onPreviousSession, onReconnect, openSearch, openSnippets, pasteFromClipboard, selectionAvailable, sessionId, t, toggleFullscreen])
 
   const contextItems = useMemo<TerminalContextMenuItem[]>(() => [
     { id: 'copy', label: t('common.copy'), disabled: !selectionAvailable, onSelect: copySelection },
     { id: 'paste', label: t('common.paste'), disabled: !sessionId || connectionState.kind !== 'connected', onSelect: pasteFromClipboard },
     { id: 'select-all', label: t('terminal.actions.selectAll'), onSelect: () => { termRef.current?.selectAll(); focusTerminal() } },
     { id: 'search', label: t('common.search'), onSelect: openSearch },
+    { id: 'snippets', label: t('terminal.snippets.title'), onSelect: openSnippets },
     { id: 'separator-one', separator: true },
     { id: 'clear-screen', label: t('terminal.actions.clearScreen'), disabled: !sessionId || connectionState.kind !== 'connected', onSelect: clearScreen },
     { id: 'clear-scrollback', label: t('terminal.actions.clearScrollback'), onSelect: clearScrollback },
     { id: 'separator-two', separator: true },
     { id: 'reconnect', label: t('terminal.actions.reconnectCurrent'), disabled: !onReconnect || connectionState.kind === 'connecting' || connectionState.kind === 'reconnecting', onSelect: () => onReconnect?.() },
     { id: 'details', label: t('terminal.actions.connectionDetails'), onSelect: () => setDetailsOpen(true) },
-  ], [clearScreen, clearScrollback, connectionState.kind, copySelection, focusTerminal, onReconnect, openSearch, pasteFromClipboard, selectionAvailable, sessionId, t])
+  ], [clearScreen, clearScrollback, connectionState.kind, copySelection, focusTerminal, onReconnect, openSearch, openSnippets, pasteFromClipboard, selectionAvailable, sessionId, t])
 
   useImperativeHandle(ref, () => ({
     sendCommand: command => {
@@ -565,11 +607,12 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
     focus: focusTerminal,
     openSearch,
     openCommandPalette,
+    openSnippets,
     copySelection,
     pasteFromClipboard,
     toggleFullscreen,
     getDimensions: () => termRef.current ? { cols: termRef.current.cols, rows: termRef.current.rows } : null,
-  }), [clearScreen, clearScrollback, copySelection, focusTerminal, openCommandPalette, openSearch, pasteFromClipboard, toggleFullscreen])
+  }), [clearScreen, clearScrollback, copySelection, focusTerminal, openCommandPalette, openSearch, openSnippets, pasteFromClipboard, toggleFullscreen])
 
   const target = connectionLabel || endpoint || 'SSH'
   const dimensions = termRef.current ? { cols: termRef.current.cols, rows: termRef.current.rows } : null
@@ -620,6 +663,9 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
           />
         )}
         {paletteOpen && <TerminalCommandPalette actions={actions} onClose={closeCommandPalette} />}
+        {isActive && snippetsOpen && (
+          <TerminalSnippets target={target} canInsert={Boolean(sessionId) && connectionState.kind === 'connected'} onClose={closeSnippets} onInsert={insertSnippet} />
+        )}
         {contextMenu && <TerminalContextMenu x={contextMenu.x} y={contextMenu.y} items={contextItems} onClose={(restoreTerminalFocus = true) => { setContextMenu(null); if (restoreTerminalFocus) requestAnimationFrame(focusTerminal) }} />}
         <TerminalConnectionOverlay
           state={connectionState}

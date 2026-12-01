@@ -682,6 +682,7 @@ body.dragging-files * {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 8px 14px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-panel);
@@ -772,6 +773,7 @@ body.dragging-files * {
 }
 
 .fb-editor-lang {
+  max-width: 145px;
   padding: 3px 6px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -787,9 +789,101 @@ body.dragging-files * {
   border-color: var(--accent);
 }
 
+.fb-editor-view-switch {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+
+.fb-editor-view-switch [aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text-strong);
+}
+
+.fb-editor-preview {
+  display: flex;
+}
+
+.fb-editor-notice {
+  margin: 0;
+  padding: 8px 14px;
+  background: var(--yellow-bg);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.fb-editor-overlay[hidden],
+.fb-editor-content[hidden] {
+  display: none;
+}
+
+.code-editor {
+  display: flex;
+  flex-direction: column;
+}
+
+.code-editor-mount {
+  flex: 1;
+  min-height: 0;
+}
+
+.code-editor-tools,
+.code-editor-goto {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.code-editor-tools {
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  padding: 5px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+
+.code-editor-tools [aria-pressed="true"],
+.code-editor-tools [aria-expanded="true"] {
+  color: var(--text-strong);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.code-editor-position {
+  margin-inline-end: auto;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.code-editor-goto input {
+  width: 5rem;
+  cursor: text;
+}
+
+@media (max-width: 640px) {
+  .fb-editor {
+    width: 96%;
+  }
+
+  .fb-editor-header {
+    flex-wrap: wrap;
+  }
+
+  .fb-editor-actions {
+    margin-inline-start: auto;
+  }
+}
+
 /* ===== 文件浏览器上下文菜单 ===== */
 .fb-context-menu {
   position: fixed;
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
   z-index: 1100;
   background: var(--bg-panel);
   border: 1px solid var(--border);

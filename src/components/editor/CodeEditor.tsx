@@ -1,6 +1,7 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { basicSetup } from 'codemirror'
-import { Compartment, EditorState, type Text } from '@codemirror/state'
+import { Compartment, EditorState, Prec, type Text } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { indentWithTab } from '@codemirror/commands'
 import { ompEditorTheme } from './theme'
@@ -18,20 +19,27 @@ interface CodeEditorProps {
   initialContent: string
   language: LanguageId
   className?: string
+  hidden?: boolean
   onDirtyChange?: (dirty: boolean) => void
   onSave?: () => void
 }
 
 // 文档内容只保存在 CodeMirror 内部，避免每次按键都重渲染外层组件
 const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEditor(
-  { initialContent, language, className, onDirtyChange, onSave },
+  { initialContent, language, className, hidden, onDirtyChange, onSave },
   ref,
 ) {
+  const { t } = useTranslation()
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
+  const lineInputRef = useRef<HTMLInputElement>(null)
   const savedDocRef = useRef<Text | null>(null)
   const dirtyRef = useRef(false)
-  const languageCompartment = useRef(new Compartment()).current
+  const [languageCompartment] = useState(() => new Compartment())
+  const [wrapCompartment] = useState(() => new Compartment())
+  const [wrapLines, setWrapLines] = useState(false)
+  const [showGotoLine, setShowGotoLine] = useState(false)
+  const [position, setPosition] = useState({ line: 1, column: 1, lineCount: 1 })
 
   // 回调放进 ref，CodeMirror 扩展只在创建时注册一次
   const onDirtyChangeRef = useRef(onDirtyChange)
@@ -49,8 +57,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
 
   useEffect(() => {
     if (!hostRef.current) return
-    // 保留原文件换行符，避免 CRLF 文件保存后被改成 LF
-    const lineSeparator = initialContent.includes('\r\n') ? '\r\n' : '\n'
+    const lineSeparator = initialContent.match(/\r\n|\r|\n/)?.[0] ?? '\n'
     const state = EditorState.create({
       doc: initialContent,
       extensions: [
@@ -59,12 +66,31 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
           { key: 'Mod-s', preventDefault: true, run: () => { onSaveRef.current?.(); return true } },
           indentWithTab,
         ]),
+        Prec.high(keymap.of([{
+          key: 'Mod-Alt-g',
+          preventDefault: true,
+          run: () => {
+            setShowGotoLine(true)
+            lineInputRef.current?.select()
+            return true
+          },
+        }])),
         EditorState.lineSeparator.of(lineSeparator),
         EditorState.tabSize.of(4),
         languageCompartment.of([]),
+        wrapCompartment.of([]),
         ompEditorTheme,
         EditorView.updateListener.of((update) => {
           if (update.docChanged) syncDirty(update.state.doc)
+          if (update.docChanged || update.selectionSet) {
+            const cursor = update.state.selection.main.head
+            const line = update.state.doc.lineAt(cursor)
+            const column = cursor - line.from + 1
+            const lineCount = update.state.doc.lines
+            setPosition(previous => previous.line === line.number && previous.column === column && previous.lineCount === lineCount
+              ? previous
+              : { line: line.number, column, lineCount })
+          }
         }),
       ],
     })
@@ -72,13 +98,17 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
     viewRef.current = view
     savedDocRef.current = state.doc
     dirtyRef.current = false
-    view.focus()
+    setPosition({ line: 1, column: 1, lineCount: state.doc.lines })
     return () => {
       view.destroy()
       viewRef.current = null
     }
     // 初始内容只在挂载时使用；切换文件时由父组件通过 key 重新挂载
   }, [])
+
+  useEffect(() => {
+    if (!hidden) viewRef.current?.focus()
+  }, [hidden])
 
   useEffect(() => {
     let cancelled = false
@@ -91,7 +121,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
   }, [language, languageCompartment])
 
   useImperativeHandle(ref, () => ({
-    getContent: () => viewRef.current?.state.doc.toString() ?? '',
+    getContent: () => viewRef.current?.state.sliceDoc() ?? '',
     markSaved: (content: string) => {
       const view = viewRef.current
       if (!view) return
@@ -101,7 +131,80 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
     focus: () => viewRef.current?.focus(),
   }), [])
 
-  return <div ref={hostRef} className={className} />
+  return (
+    <div className={className ? `code-editor ${className}` : 'code-editor'} hidden={hidden}>
+      <div ref={hostRef} className="code-editor-mount" />
+      <div className="code-editor-tools">
+        <span className="code-editor-position">{t('files.editorTools.position', position)}</span>
+        <button
+          type="button"
+          className="fb-editor-btn"
+          data-editor-action="goto-line"
+          aria-expanded={showGotoLine}
+          onClick={() => {
+            setShowGotoLine(true)
+            lineInputRef.current?.select()
+          }}
+        >
+          {t('files.editorTools.gotoLine')}
+        </button>
+        <button
+          type="button"
+          className="fb-editor-btn"
+          data-editor-action="wrap"
+          aria-pressed={wrapLines}
+          onClick={() => {
+            viewRef.current?.dispatch({
+              effects: wrapCompartment.reconfigure(wrapLines ? [] : EditorView.lineWrapping),
+            })
+            setWrapLines(!wrapLines)
+          }}
+        >
+          {t('files.editorTools.wrapLines')}
+        </button>
+        {showGotoLine && (
+          <form
+            className="code-editor-goto"
+            onSubmit={(event) => {
+              event.preventDefault()
+              const view = viewRef.current
+              const lineNumber = lineInputRef.current?.valueAsNumber ?? NaN
+              if (!view || !Number.isInteger(lineNumber) || lineNumber < 1 || lineNumber > view.state.doc.lines) return
+              const { from } = view.state.doc.line(lineNumber)
+              view.dispatch({
+                selection: { anchor: from },
+                effects: EditorView.scrollIntoView(from, { y: 'center' }),
+              })
+              setShowGotoLine(false)
+              view.focus()
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                event.stopPropagation()
+                setShowGotoLine(false)
+                viewRef.current?.focus()
+              }
+            }}
+          >
+            <input
+              className="fb-editor-lang"
+              ref={lineInputRef}
+              aria-label={t('files.editorTools.lineNumber')}
+              type="number"
+              min={1}
+              max={position.lineCount}
+              defaultValue={position.line}
+              required
+              autoFocus
+              onFocus={event => event.currentTarget.select()}
+            />
+            <button type="submit" className="fb-editor-btn">{t('files.go')}</button>
+          </form>
+        )}
+      </div>
+    </div>
+  )
 })
 
 export default CodeEditor
