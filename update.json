@@ -1,23 +1,51 @@
 {
-  "version": "1.0.22",
-  "notes": "OhMyPanel v1.0.22",
-  "pub_date": "2026-11-20T17:28:05Z",
+  "version": "1.0.23",
+  "notes": "See the assets to download this version and install.",
+  "pub_date": "2026-12-01T08:03:49.514Z",
   "platforms": {
-    "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU2Zwenduc0VQUVI5bFhvTzc3VFVPaTJ4Ukk4ZlUzaEhiQUdHdDZWS1Nqc3dxQ2lqcGw4Rkpyd3lHSWNLTUNNVHcvK3VUblA1bUtLVWhtLzBsdGJnMUNhcTdIaGhrL0F3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1MTk1MjI4CWZpbGU6T2hNeVBhbmVsXzEuMC4yMl94NjQtc2V0dXAuZXhlCjlmS2dkQnBDSVphYTZqRXZNMmNYR2xlelozT1gxL3hNZXB6WkE5V0lmWmpiL3hXRzVsNWxzUC9yc3hldUVMbEJqV3VvOHAyTjJSWC92WHFHYlVIWkRBPT0K",
-      "url": "https://github.com/ZipperWang/OhMyPanel/releases/download/v1.0.22/OhMyPanel_1.0.22_x64-setup.exe"
+    "linux-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU2Zwenduc0VQUVlzYUhPeFVMcGhTQmpLMnRBVC9pQlZaa1FETjFja3pvZ1FkNTVLdTBxdGtqYVBoVE9HekNDQnNhWGs2ellVM0hqVElvWVFHNXJqTU5EZ21EeVFqK1FnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTExOTI2CWZpbGU6T2hNeVBhbmVsXzEuMC4yM19hbWQ2NC5BcHBJbWFnZQowQnUxaTQrR2hXZHhKdlBMSzF6SWEzVFVxN2JZRmJTZTVtWW4xNTBLQ29NOW5QZFlvQjRtNU1RWmxWU3R0Rjk1WlF6cHlxQkZSaW1QWXNHS3BwUDRCQT09Cg==",
+      "url": "https://github.com/ZipperWang/OhMyPanel/releases/download/v1.0.23/OhMyPanel_1.0.23_amd64.AppImage"
     },
-    "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU2Zwenduc0VQUWJ6Lyt1QmVCL3IyNHhyeFJXY2s4aVYreVBWV3U1OElaZlQxbmljN3h0dklIUU1iQ0FVdDB2UlN0bjBReS9adUtGR3pnOGR2dVNqRVNrcTdXcW9hMGc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1MTk1MDczCWZpbGU6T2hNeVBhbmVsLmFwcC50YXIuZ3oKVUxkM3pvdUNNelFOcm1YTlZ4bWIzd09ybTRuRHdZcTRLNmZxRktFMUhQZnJKRVhVMythTmlMQXFlZmRibkxvWjB1dlM5STRmR0s0cXA2bU1kV0FNQUE9PQo=",
-      "url": "https://github.com/ZipperWang/OhMyPanel/releases/download/v1.0.22/OhMyPanel_x64.app.tar.gz"
+    "linux-x86_64-appimage": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU2Zwenduc0VQUVlzYUhPeFVMcGhTQmpLMnRBVC9pQlZaa1FETjFja3pvZ1FkNTVLdTBxdGtqYVBoVE9HekNDQnNhWGs2ellVM0hqVElvWVFHNXJqTU5EZ21EeVFqK1FnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTExOTI2CWZpbGU6T2hNeVBhbmVsXzEuMC4yM19hbWQ2NC5BcHBJbWFnZQowQnUxaTQrR2hXZHhKdlBMSzF6SWEzVFVxN2JZRmJTZTVtWW4xNTBLQ29NOW5QZFlvQjRtNU1RWmxWU3R0Rjk1WlF6cHlxQkZSaW1QWXNHS3BwUDRCQT09Cg==",
+      "url": "https://github.com/ZipperWang/OhMyPanel/releases/download/v1.0.23/OhMyPanel_1.0.23_amd64.AppImage"
+    },
+    "linux-x86_64-deb": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU2Zwenduc0VQUWNxamRFQTEvZVFTc0FNUWVBc3YyM04xL1MvQmZXYWNWUDVKanFCSkw4N2d2TGFGK2xxTDZKZEtQbVNMQTU4dGkyK2VZdC9weTlsZ2FzeG9ZaEZOTmc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTExOTI2CWZpbGU6T2hNeVBhbmVsXzEuMC4yM19hbWQ2NC5kZWIKL1RUSjFCdjVkZXk3ZHhSNEFEL0xFSm9nK0w5Z3UwTCs0a0pSZkNid0RUQWVUZ2UwL2g1bEYvVW5UcEhUZnNFcWtDN0xPRzJGSjQ2QUZjMTdwYXVQRGc9PQo=",
+      "url": "https://github.com/ZipperWang/OhMyPanel/releases/download/v1.0.23/OhMyPanel_1.0.23_amd64.deb"
+    },
+    "linux-x86_64-rpm": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU2Zwenduc0VQUVoxOWRLbU9HUS94RmF5RjZiTkloV09WS3JqWFNNSXYvMUY4bm1TOGE0WGIzZTlSL2Q1b3JLdlVhbkRvbk1UL0kwOGYrS0hDcU9CcjZ4Vkxpcm00RlE4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTExOTI2CWZpbGU6T2hNeVBhbmVsLTEuMC4yMy0xLng4Nl82NC5ycG0KRnU4eDRnV1JIVHVwOFJuV0Y3RkM4WnAzRVlTeW9yeTBaVi9JTWE1Vm9WbFRkak1VbTI1V2RRMFdHZkRpRDNrcVgzcmZ4Uy95TXhoM1p4MitQSVdxQmc9PQo=",
+      "url": "https://github.com/ZipperWang/OhMyPanel/releases/download/v1.0.23/OhMyPanel-1.0.23-1.x86_64.rpm"
     },
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU2Zwenduc0VQUWJhUkVsdGYvS1Byc2hwcDM4eUl1b2sycDN2RE9FREpYaVlYbkdHLzcyWmNZa0liQllWYnNVdXhPeGNnRlZ2YXE2WENBZmdCYzZGQTdwZEo2YVI4dXdVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1MTk1MDc0CWZpbGU6T2hNeVBhbmVsLmFwcC50YXIuZ3oKRHpHOGU2OGRFMkc3VVhadjY0SXFPa29MdFFVVnM4eUJyUGpGeit3WXVsTXZ4QWxMaWJXdUFxa01qQjNMRnpGb1orK2dLK2xlcXpjcGlMbjUwYzFqQ2c9PQo=",
-      "url": "https://github.com/ZipperWang/OhMyPanel/releases/download/v1.0.22/OhMyPanel_aarch64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU2Zwenduc0VQUVRxMFRsd3l3SHQxVE4reGkzZWpnQkJFLzV6NWcxMnAzSy9tN0hrNFYveEJPTXRYVjNxemYvN0dBckxheERGTVV1YmxoTWFEcmpkTVg3ZFZHTFhKYncwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTExOTMyCWZpbGU6T2hNeVBhbmVsLmFwcC50YXIuZ3oKbFZFTnF0V1JOVlYwYUZ5Y0RZTGhGN281cUJZL01KWGhSWnJaS0xENnZHWTdibE1KbUVEQWE3Z1RPNkYzK21tM0pSc0JMbk15K0pCTE8yS2dvY3oyRGc9PQo=",
+      "url": "https://github.com/ZipperWang/OhMyPanel/releases/download/v1.0.23/OhMyPanel_aarch64.app.tar.gz"
     },
-    "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU2Zwenduc0VQUWZsVFQycU9lODlZOExtdkJiNlhiTTdjVHp4d1NOWkNkcDdiYVNnM2hmZWprUnRyZVZnWUx5ZXpDL0p1QmlaZVpDSUliVUoxY2VtZzBOeTNjYTZYOFFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1MTk1MTM2CWZpbGU6T2hNeVBhbmVsXzEuMC4yMl9hbWQ2NC5kZWIKOEZHR05iWldkQjg3RitrbUROYmhsd2tJTFVOZnBUT2pLejY0SFRsclhOc0pxbURUL0tZY2xVdm43L2ZxMDMxcUdTZlNmTFJJSm1mbUdOMkdWRGxvQVE9PQo=",
-      "url": "https://github.com/ZipperWang/OhMyPanel/releases/download/v1.0.22/OhMyPanel_1.0.22_amd64.deb"
+    "darwin-aarch64-app": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU2Zwenduc0VQUVRxMFRsd3l3SHQxVE4reGkzZWpnQkJFLzV6NWcxMnAzSy9tN0hrNFYveEJPTXRYVjNxemYvN0dBckxheERGTVV1YmxoTWFEcmpkTVg3ZFZHTFhKYncwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTExOTMyCWZpbGU6T2hNeVBhbmVsLmFwcC50YXIuZ3oKbFZFTnF0V1JOVlYwYUZ5Y0RZTGhGN281cUJZL01KWGhSWnJaS0xENnZHWTdibE1KbUVEQWE3Z1RPNkYzK21tM0pSc0JMbk15K0pCTE8yS2dvY3oyRGc9PQo=",
+      "url": "https://github.com/ZipperWang/OhMyPanel/releases/download/v1.0.23/OhMyPanel_aarch64.app.tar.gz"
+    },
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU2Zwenduc0VQUVpnRTB5ZmJoNDg2SUphVWN3SFQrNngzVTcyQjV6ZjRHUFpET2lpVVFqb0JqWUJIUGFuK1dialk1UXA3dEZhdE5NNGV0bm8vUXQwRG1BaHV6SWp4cndvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTEyMDM4CWZpbGU6T2hNeVBhbmVsXzEuMC4yM194NjRfZW4tVVMubXNpCnFmMno4ZGNlbGZEbHhwM3Z2Z3BKWEdoUkxrZ0VEYWY1U05FMFdDMUhrelYxVU45YVpzQm1uRkNJOXJUSUFJR2h0eTZtTU5GS3k5OFM0U0JjRjRvL0N3PT0K",
+      "url": "https://github.com/ZipperWang/OhMyPanel/releases/download/v1.0.23/OhMyPanel_1.0.23_x64_en-US.msi"
+    },
+    "windows-x86_64-msi": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU2Zwenduc0VQUVpnRTB5ZmJoNDg2SUphVWN3SFQrNngzVTcyQjV6ZjRHUFpET2lpVVFqb0JqWUJIUGFuK1dialk1UXA3dEZhdE5NNGV0bm8vUXQwRG1BaHV6SWp4cndvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTEyMDM4CWZpbGU6T2hNeVBhbmVsXzEuMC4yM194NjRfZW4tVVMubXNpCnFmMno4ZGNlbGZEbHhwM3Z2Z3BKWEdoUkxrZ0VEYWY1U05FMFdDMUhrelYxVU45YVpzQm1uRkNJOXJUSUFJR2h0eTZtTU5GS3k5OFM0U0JjRjRvL0N3PT0K",
+      "url": "https://github.com/ZipperWang/OhMyPanel/releases/download/v1.0.23/OhMyPanel_1.0.23_x64_en-US.msi"
+    },
+    "windows-x86_64-nsis": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU2Zwenduc0VQUVRLZ0Fxa2tlSUxsTXNEYk1HcVpRTjRXOTF1ODk2SVBMOUhvc0dRNEpwWFp5QUU4ZEE1MFhCMSsrazBmSE43MjY3SXlKcXFhOGRVV25COG52YWhHN1F3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTEyMDM4CWZpbGU6T2hNeVBhbmVsXzEuMC4yM194NjQtc2V0dXAuZXhlCnNDRGNtczJBMEpxdy85NllCK01xRElmbTFmd08ydDBKVmxVWFVmSEw5M3k1dmRyM1d5Vk1KaVEwTXA4TzB0UDFidytCMjFOdXpNamhrcmI4NGhxV0F3PT0K",
+      "url": "https://github.com/ZipperWang/OhMyPanel/releases/download/v1.0.23/OhMyPanel_1.0.23_x64-setup.exe"
+    },
+    "darwin-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU2Zwenduc0VQUVE3Q2ZJSlhYTWp6Vy8zM29hckdJZ2FqRDJoSUxxclo1NUJjMEJXSW56RWJ2UU1xQ20vY0VYRkU3VlkvTzNvb0FQQnZ6L01TY2xzVmJMc0JpMDNIL0FjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTEyMjI1CWZpbGU6T2hNeVBhbmVsLmFwcC50YXIuZ3oKRVZlNEN0V0JFV05ZWkx4ZTgzV3FrRkF6ZEE1Q2pVUktGQUtJMHhSNVZOQWZOWk5ZNzdUUG9acHRuSDZhT2NwUmhCU3BIVjdZMWFCOTNwUWoraForQnc9PQo=",
+      "url": "https://github.com/ZipperWang/OhMyPanel/releases/download/v1.0.23/OhMyPanel_x64.app.tar.gz"
+    },
+    "darwin-x86_64-app": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTU2Zwenduc0VQUVE3Q2ZJSlhYTWp6Vy8zM29hckdJZ2FqRDJoSUxxclo1NUJjMEJXSW56RWJ2UU1xQ20vY0VYRkU3VlkvTzNvb0FQQnZ6L01TY2xzVmJMc0JpMDNIL0FjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTEyMjI1CWZpbGU6T2hNeVBhbmVsLmFwcC50YXIuZ3oKRVZlNEN0V0JFV05ZWkx4ZTgzV3FrRkF6ZEE1Q2pVUktGQUtJMHhSNVZOQWZOWk5ZNzdUUG9acHRuSDZhT2NwUmhCU3BIVjdZMWFCOTNwUWoraForQnc9PQo=",
+      "url": "https://github.com/ZipperWang/OhMyPanel/releases/download/v1.0.23/OhMyPanel_x64.app.tar.gz"
     }
   }
 }
