@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { useTranslation } from 'react-i18next'
+import GpuMonitor from './GpuMonitor'
 
 interface MonitorData {
   cpu_percent: number
@@ -27,11 +28,12 @@ interface ProcessInfo {
 
 interface MonitorPanelProps {
   sessionId: string | null
+  isActive?: boolean
 }
 
 const REFRESH_INTERVALS = [3, 5, 10, 30]
 
-export default function MonitorPanel({ sessionId }: MonitorPanelProps) {
+export default function MonitorPanel({ sessionId, isActive = true }: MonitorPanelProps) {
   const { t } = useTranslation()
   const [data, setData] = useState<MonitorData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -42,7 +44,7 @@ export default function MonitorPanel({ sessionId }: MonitorPanelProps) {
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const fetchData = useCallback(async () => {
-    if (!sessionId) return
+    if (!sessionId || !isActive || document.hidden) return
     setLoading(true)
     setError('')
     try {
@@ -62,7 +64,7 @@ export default function MonitorPanel({ sessionId }: MonitorPanelProps) {
     } finally {
       setLoading(false)
     }
-  }, [sessionId])
+  }, [sessionId, isActive])
 
   useEffect(() => {
     fetchData()
@@ -70,13 +72,13 @@ export default function MonitorPanel({ sessionId }: MonitorPanelProps) {
 
   useEffect(() => {
     if (intervalRef.current) clearInterval(intervalRef.current)
-    if (autoRefresh && sessionId) {
+    if (autoRefresh && sessionId && isActive) {
       intervalRef.current = setInterval(fetchData, interval * 1000)
     }
     return () => {
       if (intervalRef.current) clearInterval(intervalRef.current)
     }
-  }, [autoRefresh, interval, fetchData, sessionId])
+  }, [autoRefresh, interval, fetchData, sessionId, isActive])
 
   if (!sessionId) return <div className="sp-empty">{t('common.connectFirst')}</div>
 
@@ -109,6 +111,8 @@ export default function MonitorPanel({ sessionId }: MonitorPanelProps) {
       </div>
 
       {error && <div className="svc-error">{error}</div>}
+
+      <GpuMonitor key={sessionId} sessionId={sessionId} isActive={isActive} />
 
       {data && (
         <>

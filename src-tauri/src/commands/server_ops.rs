@@ -254,6 +254,33 @@ pub async fn server_get_monitor_data(
 }
 
 #[tauri::command]
+pub async fn server_get_gpu_snapshot(
+    ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>,
+    session_id: &str,
+    include_details: bool,
+) -> Result<crate::gpu::GpuSnapshot, String> {
+    let session = ssh_mgr.lock().await.get_session(session_id)?;
+    let timeout = if include_details { 20 } else { 5 };
+    let script = format!(
+        "export LC_ALL=C\ninclude_details={}\n(\nprintf '%s\\n' gpu-snapshot-v1\n(\n{}\n)\n(\n{}\n)\nprintf '%s\\n' gpu-snapshot-end\n) | head -c 8388608",
+        u8::from(include_details),
+        include_str!("../gpu_drm.sh"),
+        include_str!("../gpu_nvidia.sh"),
+    ).replace("\r\n", "\n").replace('\'', "'\\''");
+    let command = format!(
+        "sh -c 'if command -v timeout >/dev/null 2>&1; then exec timeout {timeout} sh -c \"$1\"; else exec sh -c \"$1\"; fi' sh '{script}'"
+    );
+    let (output, diagnostics, status) = tokio::time::timeout(
+        std::time::Duration::from_secs(timeout + 2),
+        ssh::session_exec_with_output(&session, &command, timeout + 1),
+    ).await.map_err(|_| "GPU collection timed out")??;
+    if status != 0 {
+        return Err(format!("GPU collector exited with status {status}: {}", diagnostics.trim().chars().take(512).collect::<String>()));
+    }
+    crate::gpu::parse_snapshot(&output, &diagnostics)
+}
+
+#[tauri::command]
 pub async fn server_firewall_list(
     ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>,
     session_id: &str,

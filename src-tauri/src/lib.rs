@@ -1,6 +1,7 @@
 mod config;
 mod credentials;
 mod db;
+mod gpu;
 mod server;
 mod ssh;
 mod tunnel;
@@ -96,6 +97,7 @@ pub fn run() {
             commands::server_ops::server_save_site_config, commands::server_ops::server_set_hotlink_protection, commands::server_ops::server_set_reverse_proxy,
             commands::server_ops::server_list_php_versions, commands::server_ops::server_list_subdirs,
             commands::server_ops::server_setup_ssl, commands::server_ops::server_get_monitor_data,
+            commands::server_ops::server_get_gpu_snapshot,
             // 防火墙
             commands::server_ops::server_firewall_list, commands::server_ops::server_firewall_add,
             commands::server_ops::server_firewall_remove, commands::server_ops::server_firewall_toggle,

@@ -166,7 +166,7 @@ export default function ServerPanel({ sessionId, connHost, connUsername, section
       case 'ssl':
         return <SslPanel sessionId={sessionId} />
       case 'monitor':
-        return <MonitorPanel sessionId={sessionId} />
+        return <MonitorPanel key={sessionId} sessionId={connectionState && connectionState.kind !== 'connected' ? null : sessionId} isActive={isSessionActive} />
       case 'firewall':
         return <FirewallPanel sessionId={sessionId} />
       case 'port':
