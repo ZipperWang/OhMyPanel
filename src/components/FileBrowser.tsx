@@ -8,6 +8,7 @@ import DelimitedPreview from './editor/DelimitedPreview'
 import type { Delimiter } from './editor/delimitedText'
 import { detectLanguage, LANGUAGES, type LanguageId } from './editor/languages'
 import Icon from './icons'
+import type { RemoteShell } from './navigation'
 import './FileBrowserNavigation.css'
 
 // 与后端 session_read_file 的上限保持一致
@@ -27,6 +28,7 @@ interface FileEntry {
 
 interface FileBrowserProps {
   sessionId: string | null
+  shell?: RemoteShell
   connHost?: string
   connUsername?: string
   jumpToPath?: string | null
@@ -201,8 +203,10 @@ const RefreshIcon = () => (
   </svg>
 )
 
-export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrowser({ sessionId, connHost, connUsername, jumpToPath, onCdHere, onStartUpload, onNavigateToSoftware }, ref) {
+export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrowser({ sessionId, shell = 'posix', connHost, connUsername, jumpToPath, onCdHere, onStartUpload, onNavigateToSoftware }, ref) {
   const { t } = useTranslation()
+  const isWindows = shell !== 'posix'
+  const nameKey = useCallback((name: string) => isWindows ? name.toLowerCase() : name, [isWindows])
   const [currentPath, setCurrentPath] = useState('/')
   const [files, setFiles] = useState<FileEntry[]>([])
   const [loading, setLoading] = useState(false)
@@ -385,6 +389,10 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
   const navigateTo = useCallback(async (path: string, options: DirectoryNavigationOptions = {}) => {
     if (!sessionId || activeDirectoryScopeRef.current !== directoryScope) return
     const { forceRefresh, historyIndex, reportError = true, keepPathInputOnError, backgroundRefresh } = options
+    if (isWindows) {
+      path = path.replaceAll('\\', '/')
+      if (/^[A-Za-z]:(\/|$)/.test(path)) path = '/' + path
+    }
     const absolutePath = path.startsWith('/')
       ? path
       : currentPath === '/' ? `/${path}` : `${currentPath}/${path}`
@@ -473,7 +481,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
       }
     }
     return true
-  }, [sessionId, directoryScope, currentPath, connHost, recentFoldersKey, showToast, t])
+  }, [sessionId, directoryScope, currentPath, connHost, recentFoldersKey, showToast, t, isWindows])
 
   const refreshVisibleDirectory = useCallback((path: string) => navigateTo(path, { backgroundRefresh: true }), [navigateTo])
 
@@ -486,34 +494,34 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
 
   // 获取当前目录中的唯一文件名
   const getUniqueName = useCallback((name: string) => {
-    const existing = new Set(files.map(f => f.name))
-    if (!existing.has(name)) return name
+    const existing = new Set(files.map(f => nameKey(f.name)))
+    if (!existing.has(nameKey(name))) return name
     const dotIdx = name.lastIndexOf('.')
     const base = dotIdx > 0 ? name.substring(0, dotIdx) : name
     const ext = dotIdx > 0 ? name.substring(dotIdx) : ''
     for (let i = 1; i < 1000; i++) {
       const candidate = `${base} (copy ${i})${ext}`
-      if (!existing.has(candidate)) return candidate
+      if (!existing.has(nameKey(candidate))) return candidate
     }
     return `${base}_copy${ext}`
-  }, [files])
+  }, [files, nameKey])
 
   // 粘贴或下载前检查磁盘空间和写权限
   const checkDirReady = useCallback(async (): Promise<{ ok: boolean; existingFiles: Map<string, 'file' | 'dir'> }> => {
     if (!sessionId) return { ok: false, existingFiles: new Map() }
     try {
       const raw = await invoke<string>('ssh_check_space', { sessionId, path: currentPath })
-      const parts = raw.split('---').map(s => s.trim())
+      const parts = raw.split(/^---\r?$/m).map(s => s.trim())
       const availBytes = parseInt(parts[0]) || 0
       const writeOk = parts[1] === 'OK'
       // 解析 find -printf '%y' 返回的带类型代码文件列表：d=目录，f=文件，l=链接等
       const fileMap = new Map<string, 'file' | 'dir'>()
-      ;(parts[2] || '').split('\n').filter(Boolean).forEach(line => {
+      ;(parts[2] || '').split(/\r?\n/).filter(Boolean).forEach(line => {
         const lastPipe = line.lastIndexOf('|')
         if (lastPipe > 0) {
           const name = line.substring(0, lastPipe)
           const typeCode = line.substring(lastPipe + 1)
-          fileMap.set(name, typeCode === 'd' ? 'dir' : 'file')
+          fileMap.set(nameKey(name), typeCode === 'd' ? 'dir' : 'file')
         }
       })
 
@@ -529,10 +537,10 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     } catch {
       // 回退使用当前文件数组（不包含类型信息）
       const fallbackMap = new Map<string, 'file' | 'dir'>()
-      files.forEach(f => fallbackMap.set(f.name, f.isDir ? 'dir' : 'file'))
+      files.forEach(f => fallbackMap.set(nameKey(f.name), f.isDir ? 'dir' : 'file'))
       return { ok: true, existingFiles: fallbackMap }
     }
-  }, [sessionId, currentPath, files, showToast])
+  }, [sessionId, currentPath, files, showToast, nameKey])
 
   // 监听下载进度事件
   useEffect(() => {
@@ -655,7 +663,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     // 收集冲突名称（远程已存在的文件）
     const conflictNames: string[] = []
     for (let i = 0; i < items.length; i++) {
-      if (existingFiles.has(items[i].name)) {
+      if (existingFiles.has(nameKey(items[i].name))) {
         conflictNames.push(items[i].name)
       }
     }
@@ -670,7 +678,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
           // 应用用户选择的全局操作
           resolutions.set(name, globalAction)
         } else {
-          const fileType = existingFiles.get(name)
+          const fileType = existingFiles.get(nameKey(name))
           const isDir = fileType === 'dir'
           const remaining = conflictNames.length - i - 1
           const result = await showConflict({ name, isDir }, remaining)
@@ -901,10 +909,15 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
       ;(async () => {
         const saved = connHost ? await invoke<string>('ui_state_get', { key: `fb_path_${connHost}` }).catch(() => '') : ''
         if (request !== directoryRequestRef.current) return
-        const target = saved || await invoke<string>('ssh_get_cwd', { sessionId }).catch(() => '/root')
-        if (request !== directoryRequestRef.current) return
-        const ok = await navigateTo(target || '/', { forceRefresh: true, reportError: target === '/' })
-        if (ok === false && target !== '/') {
+        if (saved) {
+          const ok = await navigateTo(saved, { forceRefresh: true, reportError: false })
+          if (ok !== false) return
+        }
+        const homeRequest = directoryRequestRef.current
+        const home = await invoke<string>('ssh_get_cwd', { sessionId }).catch(() => '/')
+        if (homeRequest !== directoryRequestRef.current) return
+        const ok = await navigateTo(home || '/', { forceRefresh: true, reportError: home === '/' })
+        if (ok === false && home !== '/') {
           await navigateTo('/', { forceRefresh: true })
         }
       })()
@@ -937,7 +950,8 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
 
   const copyRemotePaths = async (paths: string[]) => {
     try {
-      await navigator.clipboard.writeText(paths.join('\n'))
+      const displayPaths = isWindows ? paths.map(p => p.replace(/^\/([A-Z]:)/i, '$1').replaceAll('/', '\\').replace(/^([A-Z]:)$/i, '$1\\')) : paths
+      await navigator.clipboard.writeText(displayPaths.join('\n'))
       showToast(t('files.remotePathCopied'), 'success')
     } catch (error) {
       showToast(t('files.copyRemotePathFailed', { error: String(error) }), 'error')
@@ -1309,7 +1323,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     // 处理粘贴冲突
     const pasteConflicts: string[] = []
     for (let i = 0; i < clipboard.names.length; i++) {
-      if (existingFiles.has(clipboard.names[i])) {
+      if (existingFiles.has(nameKey(clipboard.names[i]))) {
         pasteConflicts.push(clipboard.names[i])
       }
     }
@@ -1322,7 +1336,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
           pasteResolutions.set(name, globalAction)
         } else {
           // 使用 existingFiles 映射中的文件类型，而不是在 files 数组中搜索
-          const fileType = existingFiles.get(name)
+          const fileType = existingFiles.get(nameKey(name))
           const isDir = fileType === 'dir'
           const remaining = pasteConflicts.length - i - 1
           const result = await showConflict({ name, isDir }, remaining)
@@ -1465,11 +1479,14 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     try {
       const urlPath = new URL(url).pathname
       const last = urlPath.split('/').filter(Boolean).pop()
-      if (last) fileName = decodeURIComponent(last)
+      if (last) {
+        const decoded = decodeURIComponent(last)
+        if (!/[\\/\0]/.test(decoded) && decoded !== '.' && decoded !== '..' && !(isWindows && /[:*?"<>|]/.test(decoded))) fileName = decoded
+      }
     } catch { /* 使用默认值 */ }
 
-    if (existingFiles.has(fileName)) {
-      const fileType = existingFiles.get(fileName)
+    if (existingFiles.has(nameKey(fileName))) {
+      const fileType = existingFiles.get(nameKey(fileName))
       const isDir = fileType === 'dir'
       const result = await showConflict({ name: fileName, isDir }, 0)
       if (result.action === 'skip') {
@@ -1593,7 +1610,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
   const handleCompress = async (names: string[], archiveName: string, format: string) => {
     if (!sessionId || names.length === 0) return
     // ponytail：预检：仅当格式为 zip 时验证 zip 工具
-    if (format === 'zip') {
+    if (!isWindows && format === 'zip') {
       const hasZip = await checkToolAvailable('zip')
       if (!hasZip) {
         setCompressDialog(null)
@@ -1611,6 +1628,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     setArchiveProgress({ type: 'compress', logs: [t('files.compressingItems', { count: names.length })], done: false })
     try {
       await invoke('ssh_compress', { sessionId, paths, output: outputPath, format })
+      setArchiveProgress(prev => prev ? { ...prev, done: true } : null)
       showToast(t('files.archiveCreated', { name: outputName }), 'success')
       refreshVisibleDirectory(currentPath)
     } catch (e) {
@@ -1630,6 +1648,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
 
       try {
         await invoke('ssh_extract', { sessionId, archivePath, destDir })
+        setArchiveProgress(prev => prev ? { ...prev, done: true } : null)
 
         showToast(t('files.extracted', { name: entry.name, dest: destDir }), 'success')
         refreshVisibleDirectory(currentPath)
@@ -2201,7 +2220,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
           </div>
           {isArchive(contextMenu.entry.name) && (
             <div className="fb-context-item" onClick={async () => {
-              if (contextMenu.entry.name.endsWith('.zip')) {
+              if (!isWindows && contextMenu.entry.name.endsWith('.zip')) {
                 const hasUnzip = await checkToolAvailable('unzip')
                 if (!hasUnzip) {
                   setMissingToolModal('unzip')
@@ -2221,12 +2240,12 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
           }}>
             {t('files.fileInfo')}
           </div>
-          <div className="fb-context-item" onClick={() => {
+          {!isWindows && <div className="fb-context-item" onClick={() => {
             handleOpenPermissions(contextMenu.entry)
             setContextMenu(null)
           }}>
             {t('files.setPermissions')}
-          </div>
+          </div>}
           <div className="fb-context-divider" />
           <div className="fb-context-item danger" onClick={() => {
             handleDelete()
@@ -2264,12 +2283,12 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
           }}>
             {t('files.newFolder')}
           </div>
-          <div className="fb-context-item" onClick={() => {
+          {(!isWindows || (/^\/[A-Za-z]:/.test(currentPath) && !(shell === 'cmd' && /[%!"]/.test(currentPath)))) && <div className="fb-context-item" onClick={() => {
             onCdHere?.(currentPath)
             setBgContextMenu(null)
           }}>
             {t('files.cdHere')}
-          </div>
+          </div>}
           <div className="fb-context-item" onClick={() => {
             void copyRemotePaths([currentPath])
             setBgContextMenu(null)

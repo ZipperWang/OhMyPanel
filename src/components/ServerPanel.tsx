@@ -8,6 +8,7 @@ import NginxPanel from './panels/NginxPanel'
 import SitesPanel from './panels/SitesPanel'
 import SslPanel from './panels/SslPanel'
 import MonitorPanel from './panels/MonitorPanel'
+import WindowsServices from './panels/WindowsServices'
 import FirewallPanel from './panels/FirewallPanel'
 import PortPanel from './panels/PortPanel'
 import SoftwareRepo from './panels/SoftwareRepo'
@@ -24,7 +25,7 @@ import type { TerminalHandle } from './Terminal'
 import { parseConnectionHost } from './terminal/terminalActions'
 import type { TerminalConnectionState, TerminalDimensions } from './terminal/types'
 import FileBrowser, { type FileBrowserHandle } from './FileBrowser'
-import { isPanelSection, type PanelSection } from './navigation'
+import { isPanelSection, supportsSection, type PanelSection, type RemoteShell } from './navigation'
 
 export type { PanelSection }
 
@@ -43,6 +44,7 @@ interface AppSettings {
 
 interface ServerPanelProps {
   sessionId: string | null
+  shell?: RemoteShell
   connHost?: string
   connUsername?: string
   // ponytail：当前面板由 App 统一控制，导航栏位于全局侧边栏
@@ -71,14 +73,15 @@ interface ServerPanelProps {
   onTerminalBackgroundOutput?: () => void
 }
 
-export default function ServerPanel({ sessionId, connHost, connUsername, section, onNavigate, jumpToPath, setJumpToPath, termRef, onStartUpload, onUploadComplete, appSettings, onToggleAutoReconnect, onUpdateSettings, isSessionActive = true, connectionState, onReconnect, onCancelReconnect, onCloseSession, onNewSession, onDuplicateSession, onCloseOtherSessions, onNextSession, onPreviousSession, onEditConnection, onTerminalDimensionsChange, onTerminalBackgroundOutput }: ServerPanelProps) {
+export default function ServerPanel({ sessionId, shell = 'posix', connHost, connUsername, section, onNavigate, jumpToPath, setJumpToPath, termRef, onStartUpload, onUploadComplete, appSettings, onToggleAutoReconnect, onUpdateSettings, isSessionActive = true, connectionState, onReconnect, onCancelReconnect, onCloseSession, onNewSession, onDuplicateSession, onCloseOtherSessions, onNextSession, onPreviousSession, onEditConnection, onTerminalDimensionsChange, onTerminalBackgroundOutput }: ServerPanelProps) {
   const terminalHandleRef = useRef<TerminalHandle | null>(null)
   const setTerminalHandle = useCallback((handle: TerminalHandle | null) => {
     terminalHandleRef.current = handle
     if (typeof termRef === 'function') termRef(handle)
     else if (termRef) termRef.current = handle
   }, [termRef])
-  const activeSection: PanelSection = isPanelSection(section) ? section : 'dashboard'
+  const isWindows = shell !== 'posix'
+  const activeSection: PanelSection = supportsSection(section, shell) ? section : 'dashboard'
   const isTerminalActive = isSessionActive && activeSection === 'terminal'
   const [mountedSections, setMountedSections] = useState<Set<PanelSection>>(() => new Set(['terminal', activeSection]))
   const cdHereRef = useRef<string | null>(null)
@@ -89,7 +92,7 @@ export default function ServerPanel({ sessionId, connHost, connUsername, section
     setMountedSections(previous => previous.has(activeSection) ? previous : new Set(previous).add(activeSection))
   }, [activeSection])
 
-  const isMounted = (key: PanelSection) => activeSection === key || mountedSections.has(key)
+  const isMounted = (key: PanelSection) => supportsSection(key, shell) && (activeSection === key || mountedSections.has(key))
   const setActiveSection = onNavigate
 
   const handleNavigate = (target: string) => {
@@ -111,9 +114,15 @@ export default function ServerPanel({ sessionId, connHost, connUsername, section
     if (activeSection === 'terminal' && cdHereRef.current) {
       const path = cdHereRef.current
       cdHereRef.current = null
-      setTimeout(() => terminalHandleRef.current?.sendCommand(`cd '${path}'`), 200)
+      let command = `cd '${path.replaceAll("'", "'\\''")}'`
+      if (isWindows) {
+        const native = path.slice(1).replaceAll('/', '\\').replace(/^([A-Z]:)$/i, '$1\\')
+        command = shell === 'cmd' ? `cd /d "${native}"` : `Set-Location -LiteralPath '${native.replace(/['‘’‚‛]/g, "'$&")}'`
+      }
+      const timer = setTimeout(() => terminalHandleRef.current?.sendCommand(command), 200)
+      return () => clearTimeout(timer)
     }
-  }, [activeSection]) // eslint-disable-line
+  }, [activeSection, shell, isWindows])
 
   const handleInternalOpenFolder = (path: string) => {
     setJumpToPath?.(path)
@@ -155,6 +164,8 @@ export default function ServerPanel({ sessionId, connHost, connUsername, section
     switch (activeSection) {
       case 'dashboard':
         return <Dashboard sessionId={sessionId} onNavigate={handleNavigate} />
+      case 'services':
+        return <WindowsServices key={sessionId} sessionId={sessionId} />
       // case 'install':
       //   return <InstallLnmp sessionId={sessionId} onInstallationComplete={onReconnect} />
       case 'nginx':
@@ -166,11 +177,11 @@ export default function ServerPanel({ sessionId, connHost, connUsername, section
       case 'ssl':
         return <SslPanel sessionId={sessionId} />
       case 'monitor':
-        return <MonitorPanel key={sessionId} sessionId={connectionState && connectionState.kind !== 'connected' ? null : sessionId} isActive={isSessionActive} />
+        return <MonitorPanel key={sessionId} sessionId={connectionState && connectionState.kind !== 'connected' ? null : sessionId} isActive={isSessionActive} isWindows={isWindows} />
       case 'firewall':
         return <FirewallPanel sessionId={sessionId} />
       case 'port':
-        return <PortPanel sessionId={sessionId} />
+        return <PortPanel sessionId={sessionId} isWindows={isWindows} />
       // case 'software'：已移除，下面始终挂载
       case 'bbr':
         return <BbrPanel sessionId={sessionId} />
@@ -183,11 +194,12 @@ export default function ServerPanel({ sessionId, connHost, connUsername, section
       case 'tunnel':
         return <TunnelPanel
           sessionId={sessionId}
+          isWindows={isWindows}
           serverHost={connHost ? (connHost.includes('_') ? connHost.slice(0, connHost.lastIndexOf('_')) : connHost) : undefined}
           connUsername={connUsername}
         />
       case 'settings':
-        return <ServerSettingsPanel sessionId={sessionId} appSettings={appSettings} onToggleAutoReconnect={onToggleAutoReconnect} onUpdateSettings={onUpdateSettings} />
+        return <ServerSettingsPanel sessionId={sessionId} isWindows={isWindows} appSettings={appSettings} onToggleAutoReconnect={onToggleAutoReconnect} onUpdateSettings={onUpdateSettings} />
       default:
         return null
     }
@@ -218,7 +230,7 @@ export default function ServerPanel({ sessionId, connHost, connUsername, section
           />
         </div>
         {isMounted('files') && <div style={{ display: activeSection === 'files' ? 'block' : 'none', height: '100%' }}>
-          <FileBrowser sessionId={sessionId} connHost={connHost} connUsername={connUsername} jumpToPath={jumpToPath} ref={fileBrowserRef} onCdHere={handleCdHere} onStartUpload={onStartUpload} onNavigateToSoftware={() => setActiveSection('software')} />
+          <FileBrowser sessionId={sessionId} shell={shell} connHost={connHost} connUsername={connUsername} jumpToPath={jumpToPath} ref={fileBrowserRef} onCdHere={handleCdHere} onStartUpload={onStartUpload} onNavigateToSoftware={() => setActiveSection('software')} />
         </div>}
         {isMounted('sites') && <div style={{ display: activeSection === 'sites' ? 'block' : 'none', height: '100%' }}>
           <SitesPanel sessionId={sessionId} onOpenFolder={handleInternalOpenFolder} visible={activeSection === 'sites'} onNavigateToSoftware={() => setActiveSection('software')} />

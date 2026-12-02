@@ -29,11 +29,12 @@ interface ProcessInfo {
 interface MonitorPanelProps {
   sessionId: string | null
   isActive?: boolean
+  isWindows?: boolean
 }
 
 const REFRESH_INTERVALS = [3, 5, 10, 30]
 
-export default function MonitorPanel({ sessionId, isActive = true }: MonitorPanelProps) {
+export default function MonitorPanel({ sessionId, isActive = true, isWindows }: MonitorPanelProps) {
   const { t } = useTranslation()
   const [data, setData] = useState<MonitorData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -42,9 +43,11 @@ export default function MonitorPanel({ sessionId, isActive = true }: MonitorPane
   const [autoRefresh, setAutoRefresh] = useState(true)
   const [history, setHistory] = useState<{ cpu: number; mem: number; ts: number }[]>([])
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const pending = useRef(false)
 
   const fetchData = useCallback(async () => {
-    if (!sessionId || !isActive || document.hidden) return
+    if (!sessionId || !isActive || document.hidden || pending.current) return
+    pending.current = true
     setLoading(true)
     setError('')
     try {
@@ -62,6 +65,7 @@ export default function MonitorPanel({ sessionId, isActive = true }: MonitorPane
     } catch (e) {
       setError(String(e))
     } finally {
+      pending.current = false
       setLoading(false)
     }
   }, [sessionId, isActive])
@@ -121,9 +125,9 @@ export default function MonitorPanel({ sessionId, isActive = true }: MonitorPane
             <GaugeCard label={t('monitor.cpu')} percent={data.cpu_percent} color={gaugeColor(data.cpu_percent)} />
             <GaugeCard label={t('monitor.memory')} percent={memPercent} detail={`${formatMb(data.mem_used_mb)} / ${formatMb(data.mem_total_mb)}`} color={gaugeColor(memPercent)} />
             {data.swap_total_mb > 0 && (
-              <GaugeCard label={t('monitor.swap')} percent={swapPercent} detail={`${formatMb(data.swap_used_mb)} / ${formatMb(data.swap_total_mb)}`} color={gaugeColor(swapPercent)} />
+              <GaugeCard label={t(isWindows ? 'windows.pagingFile' : 'monitor.swap')} percent={swapPercent} detail={`${formatMb(data.swap_used_mb)} / ${formatMb(data.swap_total_mb)}`} color={gaugeColor(swapPercent)} />
             )}
-            <InfoCard label={t('monitor.loadAverage')} value={data.load_avg} />
+            {data.load_avg && <InfoCard label={t('monitor.loadAverage')} value={data.load_avg} />}
             <InfoCard label={t('monitor.network')} value={`↓ ${data.net_rx} / ↑ ${data.net_tx}`} />
             <InfoCard label={t('monitor.diskIO')} value={`R ${data.disk_read} / W ${data.disk_write}`} />
           </div>

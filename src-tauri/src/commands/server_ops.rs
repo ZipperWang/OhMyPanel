@@ -261,6 +261,10 @@ pub async fn server_get_gpu_snapshot(
 ) -> Result<crate::gpu::GpuSnapshot, String> {
     let session = ssh_mgr.lock().await.get_session(session_id)?;
     let timeout = if include_details { 20 } else { 5 };
+    if session.shell != ssh::RemoteShell::Posix {
+        let output = crate::windows::run(&session, include_str!("../windows_gpu.ps1"), &[u8::from(include_details).to_string()], timeout + 2).await?;
+        return crate::gpu::parse_snapshot(&output, "");
+    }
     let script = format!(
         "export LC_ALL=C\ninclude_details={}\n(\nprintf '%s\\n' gpu-snapshot-v1\n(\n{}\n)\n(\n{}\n)\nprintf '%s\\n' gpu-snapshot-end\n) | head -c 8388608",
         u8::from(include_details),

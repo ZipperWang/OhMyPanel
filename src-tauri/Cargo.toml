@@ -1,6 +1,6 @@
 [package]
 name = "ohmypanel"
-version = "1.0.24"
+version = "1.0.25"
 description = "OhMyPanel - SSH server management tool"
 authors = ["OhMyPanel contributors"]
 license = "MIT"

@@ -27,12 +27,13 @@ interface AppSettings {
 
 interface ServerSettingsPanelProps {
   sessionId: string | null
+  isWindows?: boolean
   appSettings?: AppSettings
   onToggleAutoReconnect?: () => void
   onUpdateSettings?: (settings: Partial<AppSettings>) => Promise<void>
 }
 
-export default function ServerSettingsPanel({ sessionId, appSettings, onToggleAutoReconnect, onUpdateSettings }: ServerSettingsPanelProps) {
+export default function ServerSettingsPanel({ sessionId, isWindows, appSettings, onToggleAutoReconnect, onUpdateSettings }: ServerSettingsPanelProps) {
   const { t } = useTranslation()
   // 重启状态
   const [rebootLoading, setRebootLoading] = useState(false)
@@ -142,11 +143,13 @@ export default function ServerSettingsPanel({ sessionId, appSettings, onToggleAu
   }, [])
 
   useEffect(() => {
-    fetchAuthMode()
-    fetchUptime()
+    if (!isWindows) {
+      fetchAuthMode()
+      fetchUptime()
+    }
     fetchCacheCount()
     fetchDataDir()
-  }, [fetchAuthMode, fetchUptime, fetchCacheCount, fetchDataDir])
+  }, [isWindows, fetchAuthMode, fetchUptime, fetchCacheCount, fetchDataDir])
 
   // appSettings 变化时同步输入值
   useEffect(() => {
@@ -491,6 +494,7 @@ export default function ServerSettingsPanel({ sessionId, appSettings, onToggleAu
         </div>
 
         {/* 系统信息 */}
+        {!isWindows && <>
         <div className="settings-card">
           <div className="settings-card-header">{t('settings.systemInfo')}</div>
           <div className="settings-card-body">
@@ -619,6 +623,7 @@ export default function ServerSettingsPanel({ sessionId, appSettings, onToggleAu
             </div>
           </div>
         </div>
+        </>}
       </div>
 
       {/* 重启确认对话框 */}

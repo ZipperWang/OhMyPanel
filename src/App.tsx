@@ -7,7 +7,7 @@ import Sidebar, { type Connection as SidebarConnection } from './components/Side
 import ServerHome from './components/ServerHome'
 import type { ConnectionDraft } from './components/ConnectionDialog'
 import ServerPanel, { type PanelSection } from './components/ServerPanel'
-import { isPanelSection } from './components/navigation'
+import { isPanelSection, supportsSection, type RemoteShell } from './components/navigation'
 import type { TerminalHandle } from './components/Terminal'
 import TerminalTabStrip from './components/terminal/TerminalTabStrip'
 import TerminalWorkspace from './components/terminal/TerminalWorkspace'
@@ -62,6 +62,7 @@ interface ActiveSession {
   hostKey: string
   username: string
   initialSection: PanelSection
+  shell?: RemoteShell
 }
 
 function createTabId(): string {
@@ -159,9 +160,10 @@ function App() {
 
   const activeSession = sessions.find(s => s.tabId === activeTabId) || null
   const activeSessionId = activeSession?.sessionId ?? null
-  const activePanelSection = activeTabId
+  const selectedPanelSection = activeTabId
     ? sessionSections.get(activeTabId) || activeSession?.initialSection || 'dashboard'
     : 'dashboard'
+  const activePanelSection = supportsSection(selectedPanelSection, activeSession?.shell) ? selectedPanelSection : 'dashboard'
   // ponytail：活动标签页已断开且未重连，显示持久提示
   const isDisconnected = activeTabId
     ? !connectedTabIds.has(activeTabId) &&
@@ -381,7 +383,7 @@ function App() {
     const smallFiles: typeof files = []
     const largeFiles: typeof files = []
     for (const f of files) {
-      if (f.file.size < SMALL_THRESHOLD && f.file.size > 0) smallFiles.push(f)
+      if (activeSession?.shell === 'posix' && f.file.size < SMALL_THRESHOLD && f.file.size > 0) smallFiles.push(f)
       else largeFiles.push(f)
     }
     if (smallFiles.length === 1) {
@@ -511,6 +513,9 @@ function App() {
 
           try {
             let offset = 0
+            if (item.file.size === 0) {
+              await invoke('ssh_upload_chunk', { sessionId: sid, remotePath: item.remotePath, data: [], offset: 0 })
+            }
             while (offset < item.file.size) {
               if (uploadStopRef.current) return
               while (uploadPauseRef.current) {
@@ -582,7 +587,7 @@ function App() {
       setUpload(prev => ({ ...prev, active: false, paused: false }))
       uploadCompleteRef.current?.()
     }
-  }, [activeSessionId, settings.upload_workers])
+  }, [activeSessionId, activeSession?.shell, settings.upload_workers])
 
   const handlePauseUpload = useCallback(() => {
     uploadPauseRef.current = true
@@ -709,6 +714,7 @@ function App() {
       setReconnectingSessions(prev => new Map(prev).set(session.tabId, { name: session.name, attempt }))
       try {
         await invoke('ssh_reconnect', { sessionId: sid })
+        const shell = await invoke<RemoteShell>('ssh_get_shell', { sessionId: sid })
         if (!reconnectingActiveRef.current.get(session.tabId) || reconnectGenerationRef.current.get(session.tabId) !== generation) {
           manualDisconnectSessionsRef.current.add(sid)
           await invoke('ssh_disconnect', { sessionId: sid }).catch(() => {})
@@ -716,6 +722,7 @@ function App() {
           return
         }
         clearReconnectState(session.tabId)
+        setSessions(prev => prev.map(item => item.tabId === session.tabId ? { ...item, shell } : item))
         setConnectedTabIds(prev => new Set(prev).add(session.tabId))
         showToast(`[${session.name}] ${t('common.reconnectSuccess', { attempt })}`)
       } catch {
@@ -913,10 +920,8 @@ function App() {
           clearTerminalOutput(sid)
           return
         }
-        // Password is only the bootstrap credential. Once connected, install
-        // and persist an app-managed key. Re-running this for non-root users is
-        // idempotent and repairs a removed authorized_keys entry.
-        if (conn.auth_type === 'password') {
+        const shell = await invoke<RemoteShell>('ssh_get_shell', { sessionId: sid })
+        if (shell === 'posix' && conn.auth_type === 'password') {
           try {
             await invoke('ssh_provision_managed_key', { sessionId: sid, connectionId: conn.id })
             void loadConnections()
@@ -926,7 +931,7 @@ function App() {
         }
         setSessions(prev => {
           const next = prev.map(session => session.tabId === tabId
-            ? { ...session, sessionId: sid, name: conn.name || conn.host, hostKey, username }
+            ? { ...session, sessionId: sid, name: conn.name || conn.host, hostKey, username, shell }
             : session)
           sessionsRef.current = next
           return next
@@ -1181,6 +1186,7 @@ function App() {
         connectingIds={connectingServerIds}
         activeConfigId={activeSession?.configId ?? null}
         section={activePanelSection}
+        shell={activeSession?.shell}
         navEnabled={activeSession !== null}
         onNavigate={navigateActive}
         onNavigateBlocked={() => showToast(t('common.connectFirst'))}
@@ -1251,6 +1257,7 @@ function App() {
               <div key={s.tabId} className={`server-session ${s.tabId === activeTabId ? 'active' : ''}`}>
                 <ServerPanel
                   sessionId={s.sessionId}
+                  shell={s.shell}
                   connHost={s.hostKey}
                   connUsername={s.username}
                   section={sessionSections.get(s.tabId) || s.initialSection}

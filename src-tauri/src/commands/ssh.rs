@@ -118,6 +118,9 @@ pub async fn ssh_provision_managed_key(
         (mgr.get_session(session_id)?, mgr.cache.clone())
     };
     let actual = &session.connect_info;
+    if session.shell != ssh::RemoteShell::Posix {
+        return Err("Use the saved Windows password or select an existing SSH key".into());
+    }
     if !actual.host.eq_ignore_ascii_case(&connection.host)
         || actual.port != connection.port
         || actual.username != connection.username
@@ -246,9 +249,14 @@ pub async fn ssh_disconnect(
 }
 
 #[tauri::command]
+pub async fn ssh_get_shell(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, session_id: &str) -> Result<ssh::RemoteShell, String> {
+    Ok(ssh_mgr.lock().await.get_session(session_id)?.shell)
+}
+
+#[tauri::command]
 pub async fn ssh_get_cwd(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, session_id: &str) -> Result<String, String> {
     let mgr = ssh_mgr.lock().await; let session = mgr.get_session(session_id)?; drop(mgr);
-    ssh::session_open_channel_and_exec(&session, "pwd", 5).await
+    ssh::session_open_sftp(&session).await?.canonicalize(".").await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -356,9 +364,12 @@ pub async fn ssh_upload_chunk(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManage
     let mut file = if offset == 0 {
         sftp.create(remote_path).await
     } else {
-        sftp.open_with_flags(remote_path, OpenFlags::APPEND | OpenFlags::WRITE).await
+        sftp.open_with_flags(remote_path, OpenFlags::WRITE).await
     }.map_err(|e| format!("Failed to open file: {}", e))?;
-    use tokio::io::AsyncWriteExt;
+    use tokio::io::{AsyncSeekExt, AsyncWriteExt};
+    if offset != 0 {
+        file.seek(std::io::SeekFrom::Start(offset)).await.map_err(|e| e.to_string())?;
+    }
     file.write_all(&data).await.map_err(|e| format!("Write failed: {}", e))?;
     file.shutdown().await.map_err(|e| format!("Failed to finalize: {}", e))?;
     Ok(())
@@ -406,6 +417,11 @@ pub async fn ssh_create_dirs_batch(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshM
     // ponytail：在执行 SSH 命令前释放锁
     let session = { let mgr = ssh_mgr.lock().await; mgr.get_session(session_id)? };
     if paths.is_empty() { return Ok(()); }
+    if session.shell != ssh::RemoteShell::Posix {
+        let dirs = paths.iter().map(|path| crate::windows::drive_path(path)).collect::<Result<Vec<_>, _>>()?;
+        crate::windows::run(&session, "foreach ($dir in $args) { [void][IO.Directory]::CreateDirectory($dir) }", &dirs, 30).await?;
+        return Ok(());
+    }
     let escaped: Vec<String> = paths.iter().map(|p| format!("'{}'", p.replace('\'', "'\\''"))).collect();
     let cmd = format!("mkdir -p {}", escaped.join(" "));
     let (_, stderr, exit_code) = ssh::session_exec_with_output(&session, &cmd, 30).await?;
@@ -423,6 +439,16 @@ pub async fn ssh_exec(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, se
 #[tauri::command]
 pub async fn ssh_download_file(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, app: tauri::AppHandle, session_id: &str, url: &str, dest: &str) -> Result<(), String> {
     let mgr = ssh_mgr.lock().await;
+    let session = mgr.get_session(session_id)?;
+    if session.shell != ssh::RemoteShell::Posix {
+        drop(mgr);
+        let script = r#"
+param([Uri]$url, $dest)
+if ($url.Scheme -notin 'http','https') { throw 'Expected an HTTP or HTTPS URL' }
+Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $dest"#;
+        crate::windows::run(&session, script, &[url.into(), crate::windows::drive_path(dest)?], 300).await?;
+        return Ok(());
+    }
     mgr.download_file(session_id, url, dest, &app).await
 }
 
@@ -484,12 +510,41 @@ pub async fn ssh_save_stop(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>
 #[tauri::command]
 pub async fn ssh_compress(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, app: tauri::AppHandle, session_id: &str, paths: Vec<String>, output: &str, format: &str) -> Result<(), String> {
     let mgr = ssh_mgr.lock().await;
+    let session = mgr.get_session(session_id)?;
+    if session.shell != ssh::RemoteShell::Posix {
+        drop(mgr);
+        if paths.is_empty() { return Err("No paths to compress".into()); }
+        let mut args = vec![crate::windows::drive_path(output)?];
+        for path in paths { args.push(crate::windows::drive_path(&path)?); }
+        let script = r#"
+param($output)
+$dir = [IO.Path]::GetDirectoryName($args[0])
+$names = @(foreach ($path in $args) {
+    if ([IO.Path]::GetDirectoryName($path) -ne $dir -or $path -eq $output) { throw 'Invalid archive source' }
+    [IO.Path]::GetFileName($path)
+})
+& tar.exe -caf $output -C $dir -- @names
+if ($LASTEXITCODE) { throw "tar exited with code $LASTEXITCODE" }"#;
+        crate::windows::run(&session, script, &args, 300).await?;
+        return Ok(());
+    }
     mgr.compress(session_id, &paths, output, format, &app).await
 }
 
 #[tauri::command]
 pub async fn ssh_extract(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, app: tauri::AppHandle, session_id: &str, archive_path: &str, dest_dir: &str) -> Result<(), String> {
     let mgr = ssh_mgr.lock().await;
+    let session = mgr.get_session(session_id)?;
+    if session.shell != ssh::RemoteShell::Posix {
+        drop(mgr);
+        let script = r#"
+param($archive, $dest)
+[void][IO.Directory]::CreateDirectory($dest)
+& tar.exe -xf $archive -C $dest
+if ($LASTEXITCODE) { throw "tar exited with code $LASTEXITCODE" }"#;
+        crate::windows::run(&session, script, &[crate::windows::drive_path(archive_path)?, crate::windows::drive_path(dest_dir)?], 300).await?;
+        return Ok(());
+    }
     mgr.extract(session_id, archive_path, dest_dir, &app).await
 }
 

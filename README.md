@@ -83,7 +83,9 @@ If you have any suggestions or feedback, feel free to share them in [GitHub Disc
 </p>
 
 ## 🖥️ Supported Servers
-> 🖥️ All features are currently tested on **Ubuntu** / **Debian**. More distributions coming soon, stay tuned...
+
+- **Ubuntu / Debian** support Linux management features including LNMP, package repositories, firewall rules and BBR.
+- **Windows OpenSSH** supports the SSH terminal and tunnels, SFTP file management across drive letters, system and process metrics, GPU monitoring and listening ports. The Windows services panel lets you search services, inspect startup types, and start, stop or restart a service. Tested on Windows 11 Pro with Windows PowerShell 5.1.
 
 ##  Preview
 

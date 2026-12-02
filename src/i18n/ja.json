@@ -1,4 +1,13 @@
 {
+  "windows": {
+    "services": "Windows サービス",
+    "startupType": "スタートアップの種類",
+    "automatic": "自動",
+    "manual": "手動",
+    "serviceSummary": "全 {{total}} 件中 {{running}} 件のサービスが実行中",
+    "confirmService": "サービス「{{name}}」に「{{action}}」を実行しますか？",
+    "pagingFile": "ページングファイル"
+  },
   "common": {
     "save": "保存",
     "saving": "保存中...",

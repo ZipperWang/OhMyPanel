@@ -53,6 +53,26 @@ pub async fn server_service_action(
     let session = mgr.get_session(session_id)?;
     let cache = mgr.cache.clone();
     drop(mgr);
+    if session.shell != ssh::RemoteShell::Posix {
+        if !matches!(action, "start" | "stop" | "restart") {
+            return Err("Unsupported Windows service action".into());
+        }
+        let script = r#"
+param($name, $action)
+$service = Get-Service | Where-Object Name -eq $name
+if (!$service) { throw "Service not found: $name" }
+switch ($action) {
+    'start' { Start-Service -InputObject $service }
+    'stop' { Stop-Service -InputObject $service -Confirm:$false }
+    'restart' { Restart-Service -InputObject $service -Confirm:$false }
+}
+$target = if ($action -eq 'stop') { 'Stopped' } else { 'Running' }
+$service.WaitForStatus($target, [TimeSpan]::FromSeconds(20))
+$service.Refresh()
+$service.Status.ToString()
+"#;
+        return crate::windows::run(&session, script, &[service.into(), action.into()], 35).await;
+    }
     let cmd = format!("systemctl {} {}", action, service);
     let (_, stderr, code) = ssh::session_exec_with_output(&session, &cmd, 30).await?;
     // ponytail：启动、停止或重启后使服务或软件缓存失效

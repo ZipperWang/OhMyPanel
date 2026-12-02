@@ -1,4 +1,13 @@
 {
+  "windows": {
+    "services": "Windows 서비스",
+    "startupType": "시작 유형",
+    "automatic": "자동",
+    "manual": "수동",
+    "serviceSummary": "전체 서비스 {{total}}개 중 {{running}}개 실행 중",
+    "confirmService": "서비스 “{{name}}”에 “{{action}}” 작업을 수행할까요?",
+    "pagingFile": "페이징 파일"
+  },
   "common": {
     "save": "저장",
     "saving": "저장 중...",

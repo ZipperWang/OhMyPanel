@@ -1,4 +1,13 @@
 {
+  "windows": {
+    "services": "خدمات Windows",
+    "startupType": "نوع بدء التشغيل",
+    "automatic": "تلقائي",
+    "manual": "يدوي",
+    "serviceSummary": "تعمل {{running}} خدمة من أصل {{total}}",
+    "confirmService": "هل تريد تنفيذ «{{action}}» على الخدمة «{{name}}»؟",
+    "pagingFile": "ملف ترحيل الصفحات"
+  },
   "common": {
     "save": "حفظ",
     "saving": "جارٍ الحفظ...",

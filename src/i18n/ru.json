@@ -1,4 +1,13 @@
 {
+  "windows": {
+    "services": "Службы Windows",
+    "startupType": "Тип запуска",
+    "automatic": "Автоматически",
+    "manual": "Вручную",
+    "serviceSummary": "Запущено служб: {{running}} из {{total}}",
+    "confirmService": "Выполнить действие «{{action}}» для службы «{{name}}»?",
+    "pagingFile": "Файл подкачки"
+  },
   "common": {
     "save": "Сохранить",
     "saving": "Сохранение...",

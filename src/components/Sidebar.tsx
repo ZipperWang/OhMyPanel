@@ -4,7 +4,7 @@ import { open as openExternal } from '@tauri-apps/plugin-shell'
 import { useTranslation } from 'react-i18next'
 import Icon from './icons'
 import ConnectionDialog, { type ConnectionDraft } from './ConnectionDialog'
-import { DISCUSSIONS_URL, NAV_GROUPS, type PanelSection } from './navigation'
+import { DISCUSSIONS_URL, NAV_GROUPS, supportsSection, type RemoteShell, type PanelSection } from './navigation'
 
 export interface Connection {
   id: string
@@ -29,6 +29,7 @@ interface SidebarProps {
   activeConfigId?: string | null
   section: PanelSection
   navEnabled: boolean
+  shell?: RemoteShell
   onNavigate: (section: PanelSection) => void
   onNavigateBlocked?: () => void
   theme: string
@@ -99,7 +100,7 @@ function usePopover() {
 
 export default function Sidebar({
   connections, onConnectionsChanged, onSelect, onConnect, onCreateConnection, connectedIds, connectingIds, activeConfigId,
-  section, navEnabled, onNavigate, onNavigateBlocked, theme, onToggleTheme, collapsed, onToggleCollapsed,
+  section, navEnabled, shell, onNavigate, onNavigateBlocked, theme, onToggleTheme, collapsed, onToggleCollapsed,
   newConnectionRequestId = 0, editConnectionRequest, onNewConnectionRequestHandled, onEditConnectionRequestHandled,
 }: SidebarProps) {
   const { t, i18n } = useTranslation()
@@ -317,7 +318,7 @@ export default function Sidebar({
         {NAV_GROUPS.map(group => (
           <div className="sb-nav-group" key={group.key}>
             <div className="sb-nav-label">{t(group.labelKey)}</div>
-            {group.items.map(item => (
+            {group.items.filter(item => supportsSection(item.key, shell)).map(item => (
               <button
                 key={item.key}
                 className={`sb-nav-item ${navEnabled && section === item.key ? 'active' : ''}`}

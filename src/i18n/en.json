@@ -1,4 +1,13 @@
 {
+  "windows": {
+    "services": "Windows services",
+    "startupType": "Startup type",
+    "automatic": "Automatic",
+    "manual": "Manual",
+    "serviceSummary": "{{running}} of {{total}} services running",
+    "confirmService": "{{action}} the service “{{name}}”?",
+    "pagingFile": "Paging file"
+  },
   "common": {
     "save": "Save",
     "saving": "Saving...",

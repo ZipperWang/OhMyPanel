@@ -1,4 +1,13 @@
 {
+  "windows": {
+    "services": "Services Windows",
+    "startupType": "Type de démarrage",
+    "automatic": "Automatique",
+    "manual": "Manuel",
+    "serviceSummary": "{{running}} services en cours sur {{total}}",
+    "confirmService": "Exécuter « {{action}} » sur le service « {{name}} » ?",
+    "pagingFile": "Fichier d’échange"
+  },
   "common": {
     "save": "Enregistrer",
     "saving": "Enregistrement...",

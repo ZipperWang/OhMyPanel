@@ -12,6 +12,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{mpsc, Mutex};
 
 use crate::tunnel::TunnelManager;
+use crate::windows;
 
 // ===== SSH Response Cache =====
 
@@ -177,6 +178,7 @@ struct ChannelOpen {
 
 #[derive(Clone)]
 pub struct SshSession {
+    pub shell: RemoteShell,
     pub handle: Arc<Mutex<client::Handle<SshHandler>>>,
     pub input_tx: mpsc::Sender<Vec<u8>>,
     pub resize_tx: mpsc::Sender<(u32, u32)>,
@@ -184,6 +186,14 @@ pub struct SshSession {
     pub connect_info: ConnectInfo,
     pub sftp_cache: Arc<tokio::sync::Mutex<Option<(Arc<russh_sftp::client::SftpSession>, tokio::time::Instant)>>>,
     pub forwarded_reg: Arc<std::sync::Mutex<HashMap<u32, mpsc::UnboundedSender<ForwardedTcpip>>>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RemoteShell {
+    Posix,
+    Cmd,
+    PowerShell,
 }
 
 /// 控制活动文件传输的暂停或停止（保存到本地）。
@@ -572,7 +582,8 @@ impl SshManager {
             rows,
         };
 
-        let session = SshSession {
+        let mut session = SshSession {
+            shell: RemoteShell::Posix,
             handle,
             input_tx,
             resize_tx,
@@ -581,6 +592,14 @@ impl SshManager {
             sftp_cache: Arc::new(tokio::sync::Mutex::new(None)),
             forwarded_reg,
         };
+        if let Ok((output, _, 0)) = session_exec_with_output(&session, "echo %OS% $env:OS", 5).await {
+            let words: Vec<_> = output.split_whitespace().collect();
+            if words.ends_with(&["Windows_NT", "$env:OS"]) {
+                session.shell = RemoteShell::Cmd;
+            } else if words.ends_with(&["%OS%", "Windows_NT"]) {
+                session.shell = RemoteShell::PowerShell;
+            }
+        }
         Ok(session)
     }
 
@@ -604,7 +623,7 @@ impl SshManager {
 
     pub async fn get_cwd(&self, session_id: &str) -> Result<String, String> {
         let session = self.get_session(session_id)?;
-        session_open_channel_and_exec(&session, "pwd", 5).await
+        session_open_sftp(&session).await?.canonicalize(".").await.map_err(|e| e.to_string())
     }
 
     pub async fn open_channel(&self, session_id: &str) -> Result<russh::Channel<client::Msg>, String> {
@@ -1474,6 +1493,7 @@ impl SshManager {
 
     pub async fn reconnect(&self, session_id: &str, app_handle: AppHandle) -> Result<(), String> {
         let info = self.get_connect_info(session_id).ok_or("Session not found")?;
+        self.cache.clear_session(session_id);
         // ponytail：使用命令上下文中的 AppHandle；self.app_handle 从未初始化
         self.disconnect(session_id).await.ok();
         let result = tokio::time::timeout(std::time::Duration::from_secs(40), self.connect(
@@ -1549,6 +1569,9 @@ pub async fn session_read_file(session: &SshSession, path: &str) -> Result<Strin
 }
 
 pub async fn session_delete_file(session: &SshSession, path: &str, is_dir: bool) -> Result<String, String> {
+    if session.shell != RemoteShell::Posix {
+        return session_delete_files_batch(session, &[path.into()], is_dir).await;
+    }
     let cmd = if is_dir {
         format!("rm -rfv '{}'", path.replace('\'', "'\\''"))
     } else {
@@ -1560,6 +1583,20 @@ pub async fn session_delete_file(session: &SshSession, path: &str, is_dir: bool)
 
 pub async fn session_delete_files_batch(session: &SshSession, paths: &[String], is_dir: bool) -> Result<String, String> {
     if paths.is_empty() { return Ok(String::new()); }
+    if session.shell != RemoteShell::Posix {
+        let paths = paths.iter().map(|p| windows::drive_path(p)).collect::<Result<Vec<_>, _>>()?;
+        let script = if is_dir {
+            r#"foreach ($path in $args) {
+                $dir = [IO.DirectoryInfo]::new($path)
+                if (!$dir.Parent) { throw 'Cannot remove a drive root' }
+                $dir.Delete($true)
+                $dir.FullName
+            }"#
+        } else {
+            "foreach ($path in $args) { [IO.File]::Delete($path); $path }"
+        };
+        return windows::run(session, script, &paths, 120).await;
+    }
     let escaped: Vec<String> = paths.iter().map(|p| format!("'{}'", p.replace('\'', "'\\''"))).collect();
     let cmd = if is_dir { format!("rm -rfv {}", escaped.join(" ")) } else { format!("rm -fv {}", escaped.join(" ")) };
     let (stdout, stderr, _) = session_exec_with_output(session, &cmd, 60).await?;
@@ -1567,6 +1604,10 @@ pub async fn session_delete_files_batch(session: &SshSession, paths: &[String], 
 }
 
 pub async fn session_create_dir(session: &SshSession, path: &str) -> Result<(), String> {
+    if session.shell != RemoteShell::Posix {
+        windows::run(session, "[void][IO.Directory]::CreateDirectory($args[0])", &[windows::drive_path(path)?], 15).await?;
+        return Ok(());
+    }
     // ponytail：通过 SSH exec 使用 `mkdir -p`；当父目录不存在时 SFTP create_dir 会失败
     let escaped = path.replace('\'', "'\\''");
     let (_, _, code) = session_exec_with_output(session, &format!("mkdir -p '{}'", escaped), 10).await?;
@@ -1581,6 +1622,10 @@ pub async fn session_rename_file(session: &SshSession, old_path: &str, new_path:
 
 pub async fn session_rename_files_batch(session: &SshSession, renames: &[(String, String)]) -> Result<(), String> {
     for (old_path, new_path) in renames {
+        if session.shell != RemoteShell::Posix {
+            session_rename_file(session, old_path, new_path).await?;
+            continue;
+        }
         let cmd = format!("mv '{}' '{}'", old_path.replace('\'', "'\\''"), new_path.replace('\'', "'\\''"));
         let (_, stderr, code) = session_exec_with_output(session, &cmd, 10).await?;
         if code != 0 { return Err(format!("Rename failed for {}: {}", old_path, stderr)); }
@@ -1590,6 +1635,16 @@ pub async fn session_rename_files_batch(session: &SshSession, renames: &[(String
 
 pub async fn session_copy_files_batch(session: &SshSession, sources: &[String], dest_dir: &str, is_move: bool) -> Result<String, String> {
     if sources.is_empty() { return Ok(String::new()); }
+    if session.shell != RemoteShell::Posix {
+        let mut paths = vec![windows::drive_path(dest_dir)?];
+        for src in sources { paths.push(windows::drive_path(src)?); }
+        let script = if is_move {
+            "param($dest) foreach ($src in $args) { Move-Item -LiteralPath $src -Destination $dest; $src }"
+        } else {
+            "param($dest) foreach ($src in $args) { Copy-Item -LiteralPath $src -Destination $dest -Recurse -Force; $src }"
+        };
+        return windows::run(session, script, &paths, 300).await;
+    }
     let escaped: Vec<String> = sources.iter().map(|s| format!("'{}'", s.replace('\'', "'\\''"))).collect();
     let safe_dest = dest_dir.replace('\'', "'\\''");
     let cmd = if is_move {
@@ -1602,6 +1657,10 @@ pub async fn session_copy_files_batch(session: &SshSession, sources: &[String], 
 }
 
 pub async fn session_copy_file(session: &SshSession, session_id: &str, src: &str, dst: &str, app_handle: &AppHandle) -> Result<(), String> {
+    if session.shell != RemoteShell::Posix {
+        windows::run(session, "[IO.File]::Copy($args[0], $args[1], $true)", &[windows::drive_path(src)?, windows::drive_path(dst)?], 300).await?;
+        return Ok(());
+    }
     let mut channel = session_open_channel(session).await?;
     let cmd = format!("cp -v '{}' '{}' 2>&1", src.replace('\'', "'\\''"), dst.replace('\'', "'\\''"));
     let _ = app_handle.emit("copy-progress", serde_json::json!({"sessionId": session_id, "line": format!("$ {}", cmd), "status": "copying"}));
@@ -1640,6 +1699,18 @@ pub async fn session_copy_file(session: &SshSession, session_id: &str, src: &str
 }
 
 pub async fn session_copy_dir(session: &SshSession, session_id: &str, src: &str, dst: &str, app_handle: &AppHandle) -> Result<(), String> {
+    if session.shell != RemoteShell::Posix {
+        let script = r#"
+param($src, $dst)
+$source = [IO.Path]::GetFullPath($src).TrimEnd('\') + '\'
+$target = [IO.Path]::GetFullPath($dst).TrimEnd('\') + '\'
+if ($target.StartsWith($source, [StringComparison]::OrdinalIgnoreCase)) { throw 'Destination is inside source directory' }
+[void][IO.Directory]::CreateDirectory($dst)
+Get-ChildItem -LiteralPath $src -Force | Copy-Item -Destination $dst -Recurse -Force
+"#;
+        windows::run(session, script, &[windows::drive_path(src)?, windows::drive_path(dst)?], 300).await?;
+        return Ok(());
+    }
     let mut channel = session_open_channel(session).await?;
     let cmd = format!("cp -rvT '{}' '{}' 2>&1", src.replace('\'', "'\\''"), dst.replace('\'', "'\\''"));
     let _ = app_handle.emit("copy-progress", serde_json::json!({"sessionId": session_id, "line": format!("$ {}", cmd), "status": "copying"}));
@@ -1692,6 +1763,23 @@ pub async fn session_set_permissions_batch(session: &SshSession, paths: &[String
 }
 
 pub async fn session_check_space(session: &SshSession, path: &str) -> Result<String, String> {
+    if session.shell != RemoteShell::Posix {
+        let script = r#"
+param($dir)
+([IO.DriveInfo]::new([IO.Path]::GetPathRoot($dir))).AvailableFreeSpace
+'---'
+try {
+    $probe = [IO.Path]::Combine($dir, [IO.Path]::GetRandomFileName())
+    [IO.FileStream]::new($probe, 'CreateNew', 'Write', 'None', 1, 'DeleteOnClose').Dispose()
+    'OK'
+} catch { 'DENIED' }
+'---'
+Get-ChildItem -LiteralPath $dir -Force | ForEach-Object {
+    $type = if ($_.PSIsContainer) { 'd' } else { 'f' }
+    "$($_.Name)|$type"
+}"#;
+        return windows::run(session, script, &[windows::drive_path(path)?], 15).await;
+    }
     let mut channel = session_open_channel(session).await?;
     let safe = path.replace('\'', "'\\''");
     let cmd = format!(
@@ -1790,11 +1878,24 @@ pub async fn session_exec_with_output(
     cmd: &str,
     timeout_secs: u64,
 ) -> Result<(String, String, i32), String> {
+    session_exec_with_input(session, cmd, None, timeout_secs).await
+}
+
+pub async fn session_exec_with_input(
+    session: &SshSession,
+    cmd: &str,
+    input: Option<&[u8]>,
+    timeout_secs: u64,
+) -> Result<(String, String, i32), String> {
     let mut channel = session_open_channel(session).await?;
     channel.exec(true, cmd).await.map_err(|e| format!("Exec failed: {}", e))?;
+    if let Some(input) = input {
+        channel.data(input).await.map_err(|e| e.to_string())?;
+        channel.eof().await.map_err(|e| e.to_string())?;
+    }
 
-    let mut stdout = String::new();
-    let mut stderr = String::new();
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
     let mut exit_code: i32 = -1;
     let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(timeout_secs);
 
@@ -1803,11 +1904,11 @@ pub async fn session_exec_with_output(
             msg = channel.wait() => {
                 match msg {
                     Some(ChannelMsg::Data { data }) => {
-                        stdout.push_str(&String::from_utf8_lossy(&data));
+                        stdout.extend_from_slice(&data);
                     }
                     Some(ChannelMsg::ExtendedData { data, ext }) => {
                         if ext == 1 {
-                            stderr.push_str(&String::from_utf8_lossy(&data));
+                            stderr.extend_from_slice(&data);
                         }
                     }
                     Some(ChannelMsg::ExitStatus { exit_status }) => {
@@ -1824,31 +1925,14 @@ pub async fn session_exec_with_output(
         }
     }
 
-    Ok((stdout, stderr, exit_code))
-}
-
-pub async fn session_open_channel_and_exec(
-    session: &SshSession,
-    cmd: &str,
-    timeout_secs: u64,
-) -> Result<String, String> {
-    let (stdout, _, _) = session_exec_with_output(session, cmd, timeout_secs).await?;
-    let result = stdout.trim().to_string();
-    if result.is_empty() {
-        Err(format!("Empty output for: {}", cmd))
-    } else {
-        Ok(result)
-    }
+    Ok((String::from_utf8_lossy(&stdout).into_owned(), String::from_utf8_lossy(&stderr).into_owned(), exit_code))
 }
 
 pub async fn session_open_sftp(session: &SshSession) -> Result<Arc<russh_sftp::client::SftpSession>, String> {
-    // 检查缓存
-    {
-        let cache = session.sftp_cache.lock().await;
-        if let Some((sftp, created_at)) = cache.as_ref() {
-            if created_at.elapsed().as_secs() < 30 {
-                return Ok(sftp.clone());
-            }
+    let mut cache = session.sftp_cache.lock().await;
+    if let Some((sftp, created_at)) = cache.as_ref() {
+        if created_at.elapsed().as_secs() < 30 {
+            return Ok(sftp.clone());
         }
     }
 
@@ -1865,13 +1949,9 @@ pub async fn session_open_sftp(session: &SshSession) -> Result<Arc<russh_sftp::c
         .map_err(|e| format!("SFTP init failed: {}", e))?;
     sftp.set_timeout(60);
 
-    {
-        let mut cache = session.sftp_cache.lock().await;
-        *cache = Some((Arc::new(sftp), tokio::time::Instant::now()));
-    }
-
-    let cache = session.sftp_cache.lock().await;
-    Ok(cache.as_ref().unwrap().0.clone())
+    let sftp = Arc::new(sftp);
+    *cache = Some((sftp.clone(), tokio::time::Instant::now()));
+    Ok(sftp)
 }
 
 pub async fn session_write_file(session: &SshSession, path: &str, content: &str) -> Result<(), String> {

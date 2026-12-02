@@ -189,7 +189,7 @@ export default function Dashboard({ sessionId, onNavigate }: DashboardProps) {
     [t('dashboard.architecture'), sysInfo.os.arch],
     [t('dashboard.hostname'), sysInfo.os.hostname],
     [t('dashboard.uptime'), sysInfo.uptime],
-    [t('dashboard.loadAverage'), sysInfo.load_avg],
+    ...(sysInfo.load_avg ? [[t('dashboard.loadAverage'), sysInfo.load_avg] as [string, string]] : []),
   ] : []
 
   return (
@@ -232,7 +232,7 @@ export default function Dashboard({ sessionId, onNavigate }: DashboardProps) {
           {swap && (
             <StatTile
               icon="layers"
-              label={t('dashboard.swap')}
+              label={t(sysInfo.os.family === 'windows' ? 'windows.pagingFile' : 'dashboard.swap')}
               value={sysInfo.swap_total_mb > 0 ? `${swap.percent}%` : '—'}
               percent={sysInfo.swap_total_mb > 0 ? swap.percent : 0}
               color={swap.color}
@@ -241,9 +241,9 @@ export default function Dashboard({ sessionId, onNavigate }: DashboardProps) {
           )}
           <StatTile
             icon="activity"
-            label={t('dashboard.loadAverage')}
-            value={sysInfo.load_avg.split(/\s+/)[0] || '—'}
-            detail={`${sysInfo.load_avg} · ${sysInfo.uptime}`}
+            label={t(sysInfo.load_avg ? 'dashboard.loadAverage' : 'dashboard.uptime')}
+            value={sysInfo.load_avg.split(/\s+/)[0] || sysInfo.uptime}
+            detail={sysInfo.load_avg ? `${sysInfo.load_avg} · ${sysInfo.uptime}` : undefined}
           />
         </div>
       )}
@@ -265,7 +265,12 @@ export default function Dashboard({ sessionId, onNavigate }: DashboardProps) {
 
         <section className="sp-card">
           <div className="sp-card-title">{t('dashboard.services')}</div>
-          {displayServices.length === 0 ? (
+          {sysInfo?.os.family === 'windows' ? (
+            <div className="sp-services-empty">
+              <p>{t('windows.serviceSummary', { running: services.filter(s => s.active).length, total: services.length })}</p>
+              <button className="ui-btn sm" onClick={() => onNavigate?.('services')}>{t('windows.services')}</button>
+            </div>
+          ) : displayServices.length === 0 ? (
             <div className="sp-services-empty">
               <p>{t('dashboard.noLnmp')}</p>
               {onNavigate && (

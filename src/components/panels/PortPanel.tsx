@@ -13,11 +13,12 @@ interface PortInfo {
 
 interface PortPanelProps {
   sessionId: string | null
+  isWindows?: boolean
 }
 
 const DANGEROUS_PROCESSES = ['sshd', 'systemd', 'nginx', 'mysqld', 'docker', 'redis-server', 'php-fpm']
 
-export default function PortPanel({ sessionId }: PortPanelProps) {
+export default function PortPanel({ sessionId, isWindows }: PortPanelProps) {
   const { t } = useTranslation()
   const [ports, setPorts] = useState<PortInfo[]>([])
   const [loading, setLoading] = useState(true)
@@ -194,7 +195,7 @@ export default function PortPanel({ sessionId }: PortPanelProps) {
               <span className="fw-col-ops">
                 <button
                   className="fw-delete-btn"
-                  disabled={p.pid == null || killBusy}
+                  disabled={p.pid == null || (isWindows && p.pid <= 4) || killBusy}
                   title={p.pid == null ? t('port.noPidTitle') : t('port.killTitle', { pid: p.pid })}
                   onClick={() => openKillDialog(p)}
                 >
@@ -224,7 +225,7 @@ export default function PortPanel({ sessionId }: PortPanelProps) {
               )}
 
               {/* 方法说明 */}
-              <div className="port-kill-methods">
+              {!isWindows && <div className="port-kill-methods">
                 <div className="port-kill-method term">
                   <b>{t('port.sigterm')}</b>
                   <span>{t('port.sigtermDesc')}</span>
@@ -233,7 +234,7 @@ export default function PortPanel({ sessionId }: PortPanelProps) {
                   <b>{t('port.sigkill')}</b>
                   <span>{t('port.sigkillDesc')}</span>
                 </div>
-              </div>
+              </div>}
 
               <div style={{ marginTop: 14 }}>
                 <input
@@ -262,20 +263,20 @@ export default function PortPanel({ sessionId }: PortPanelProps) {
               >
                 {t('common.cancel')}
               </button>
-              <button
+              {!isWindows && <button
                 className="firewall-confirm-btn"
                 style={{ borderColor: 'var(--warn, #d98e00)', color: 'var(--warn, #b8860b)' }}
                 onClick={() => handleKill(false)}
                 disabled={killBusy || killConfirmInput.trim() !== String(confirmKill.port)}
               >
                 {killBusy ? '...' : t('port.sigterm')}
-              </button>
+              </button>}
               <button
                 className="firewall-confirm-btn danger"
                 onClick={() => handleKill(true)}
                 disabled={killBusy || killConfirmInput.trim() !== String(confirmKill.port)}
               >
-                {killBusy ? '...' : t('port.sigkill')}
+                {killBusy ? '...' : t(isWindows ? 'common.stop' : 'port.sigkill')}
               </button>
             </div>
           </div>

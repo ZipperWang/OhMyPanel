@@ -81,7 +81,9 @@ OhMyPanel — 免费开源，下一代 Linux 服务器管理面板软件。
 </p>
 
 ## 🖥️ 支持的服务器
-> 🖥️  当前各项功能在 **Ubuntu** / **Debian**测试通过，更多系统适配中，敬请期待...
+
+- **Ubuntu / Debian** 支持 LNMP、软件仓库、防火墙及 BBR 等 Linux 管理功能。
+- **Windows OpenSSH** 支持 SSH 终端与隧道、按盘符浏览的 SFTP 文件管理、系统与进程监控、显卡监控和端口查询。Windows 服务面板可搜索服务、查看启动类型，以及启动、停止和重启服务。已在 Windows 11 专业版、Windows PowerShell 5.1 上验证。
 
 ##  界面预览
 

@@ -1,6 +1,8 @@
 import type { IconName } from './icons'
 
-export type PanelSection = 'dashboard' | 'terminal' | 'files' | 'software' | 'nginx' | 'php' | 'sites' | 'logs' | 'ssl' | 'monitor' | 'firewall' | 'port' | 'tunnel' | 'bbr' | 'docker' | 'database' | 'redis' | 'update' | 'settings'
+export type RemoteShell = 'posix' | 'cmd' | 'powershell'
+
+export type PanelSection = 'dashboard' | 'terminal' | 'files' | 'software' | 'nginx' | 'php' | 'sites' | 'logs' | 'ssl' | 'monitor' | 'firewall' | 'port' | 'tunnel' | 'bbr' | 'docker' | 'database' | 'redis' | 'update' | 'settings' | 'services'
 
 export interface NavItem {
   key: PanelSection
@@ -35,6 +37,7 @@ export const NAV_GROUPS: NavGroup[] = [
     key: 'apps',
     labelKey: 'navGroup.apps',
     items: [
+      { key: 'services', labelKey: 'windows.services', icon: 'server' },
       { key: 'software', labelKey: 'nav.software', icon: 'package' },
       { key: 'sites', labelKey: 'nav.sites', icon: 'globe' },
       { key: 'ssl', labelKey: 'nav.ssl', icon: 'lock' },
@@ -67,5 +70,11 @@ export const NAV_GROUPS: NavGroup[] = [
 const NAV_KEYS = new Set<string>(NAV_GROUPS.flatMap(group => group.items.map(item => item.key)))
 
 export const isPanelSection = (section: string): section is PanelSection => NAV_KEYS.has(section)
+
+const WINDOWS_SECTIONS = new Set<PanelSection>(['dashboard', 'monitor', 'terminal', 'files', 'services', 'port', 'tunnel', 'settings', 'update'])
+
+export function supportsSection(section: PanelSection, shell: RemoteShell = 'posix'): boolean {
+  return shell === 'posix' ? section !== 'services' : WINDOWS_SECTIONS.has(section)
+}
 
 export const DISCUSSIONS_URL = 'https://github.com/ZipperWang/OhMyPanel/discussions'

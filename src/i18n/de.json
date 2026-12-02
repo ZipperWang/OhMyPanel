@@ -1,4 +1,13 @@
 {
+  "windows": {
+    "services": "Windows-Dienste",
+    "startupType": "Starttyp",
+    "automatic": "Automatisch",
+    "manual": "Manuell",
+    "serviceSummary": "{{running}} von {{total}} Diensten werden ausgeführt",
+    "confirmService": "Aktion „{{action}}“ für den Dienst „{{name}}“ ausführen?",
+    "pagingFile": "Auslagerungsdatei"
+  },
   "common": {
     "save": "Speichern",
     "saving": "Wird gespeichert...",

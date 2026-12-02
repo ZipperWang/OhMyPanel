@@ -18,6 +18,7 @@ interface TunnelInfo {
 
 interface TunnelPanelProps {
   sessionId: string | null
+  isWindows?: boolean
   /** SSH 连接用的服务器主机名/IP（用于服务器转发 -R 的连接命令） */
   serverHost?: string
   /** SSH 用户名（用于 GatewayPorts 未开启时生成先 SSH 再连接的命令） */
@@ -59,7 +60,7 @@ const createEmptyForm = (): Record<TunnelType, TunnelFormFields> => ({
   dynamic: { localHost: '127.0.0.1', localPort: '', remoteHost: '127.0.0.1', remotePort: '' },
 })
 
-export default function TunnelPanel({ sessionId, serverHost, connUsername: _connUsername }: TunnelPanelProps) {
+export default function TunnelPanel({ sessionId, isWindows, serverHost, connUsername: _connUsername }: TunnelPanelProps) {
   const { t } = useTranslation()
   const [tunnels, setTunnels] = useState<TunnelInfo[]>([])
   const [showCreate, setShowCreate] = useState(false)
@@ -123,14 +124,14 @@ export default function TunnelPanel({ sessionId, serverHost, connUsername: _conn
   }, [])
 
   const fetchGatewayPorts = useCallback(async () => {
-    if (!sessionId) return
+    if (!sessionId || isWindows) return
     try {
       const status = await invoke<GatewayPortsStatus>('server_get_gateway_ports_status', { sessionId })
       setGpStatus(status)
     } catch {
       setGpStatus(null)
     }
-  }, [sessionId])
+  }, [sessionId, isWindows])
 
   // 创建对话框内「开启」按钮 / 「点击此处开启」链接 → 开启后弹重连确认框
   const handleEnableGatewayFromDialog = async () => {
@@ -903,7 +904,7 @@ export default function TunnelPanel({ sessionId, serverHost, connUsername: _conn
             )}
 
             {/* GatewayPorts：服务器转发的公网访问检查 */}
-            {tunnelType === 'remote' && (
+            {tunnelType === 'remote' && !isWindows && (
               <div className="form-group">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', flexWrap: 'wrap', gap: '4px' }}>
                   <span style={{ fontSize: '13px', fontWeight: 'bold', color: 'var(--text)' }}>

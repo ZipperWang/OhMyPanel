@@ -1,4 +1,5 @@
-use crate::ssh::{SshSession, SshCache};
+use crate::ssh::{RemoteShell, SshSession, SshCache};
+use crate::windows;
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use russh::keys::{Algorithm, PrivateKey, PublicKey, PublicKeyBase64};
 use serde::{Deserialize, Serialize};
@@ -44,12 +45,18 @@ pub struct SystemInfo {
     pub disks: Vec<DiskInfo>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Default, Serialize, Deserialize, Clone, Debug)]
 pub struct ServiceStatus {
     pub name: String,
     pub active: bool,
     pub status_text: String, // "active (running)", "inactive (dead)", etc.
     pub version: String,
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
+    pub startup_type: String,
+    #[serde(default)]
+    pub can_stop: bool,
 }
 
 // ===== OS Detection =====
@@ -152,6 +159,11 @@ pub async fn get_system_info(
         if let Ok(info) = serde_json::from_str::<SystemInfo>(&cached) {
             return Ok(info);
         }
+    }
+    if session.shell != RemoteShell::Posix {
+        let info: SystemInfo = windows::query(session, include_str!("windows_system.ps1"), &["dashboard".into()]).await?;
+        if let Ok(json) = serde_json::to_string(&info) { cache.put(session_id, "system_info", json); }
+        return Ok(info);
     }
     // ponytail：通过一次 SSH 往返同时获取操作系统检测结果和系统信息（原本需要 2 次调用）
     let (stdout, _, _) = crate::ssh::session_exec_with_output(session,
@@ -312,6 +324,17 @@ pub async fn get_service_statuses(
     cache: &SshCache,
     session_id: &str,
 ) -> Result<Vec<ServiceStatus>, String> {
+    if session.shell != RemoteShell::Posix {
+        return windows::query(session, r#"
+$services = @(Get-Service | Sort-Object DisplayName | ForEach-Object {
+    @{
+        name = $_.Name; display_name = $_.DisplayName; active = $_.Status -eq 'Running'
+        status_text = [string]$_.Status; startup_type = [string]$_.StartType
+        can_stop = [bool]$_.CanStop; version = ''
+    }
+})
+ConvertTo-Json -InputObject $services -Compress"#, &[]).await;
+    }
     // ponytail：缓存服务状态 30 秒（仅在启动或停止时变化）
     if let Some(cached) = cache.get(session_id, "service_statuses", 30) {
         if let Ok(statuses) = serde_json::from_str::<Vec<ServiceStatus>>(&cached) {
@@ -364,6 +387,7 @@ echo "PHP_VER=$(echo "$_pver" | head -1 | grep -oP '[\d]+\.[\d]+\.[\d]+' | head 
                         active,
                         status_text,
                         version: String::new(), // 在下方填充
+                        ..Default::default()
                     });
                 }
             }
@@ -3556,6 +3580,9 @@ pub async fn get_monitor_data(
     _cache: &SshCache,
     _session_id: &str,
 ) -> Result<MonitorData, String> {
+    if session.shell != RemoteShell::Posix {
+        return windows::query(session, include_str!("windows_system.ps1"), &["monitor".into()]).await;
+    }
     let (stdout, _, _) = crate::ssh::session_exec_with_output(session,
             r#"
 # CPU usage (1-second sample)
@@ -9586,6 +9613,11 @@ pub async fn list_listening_ports(
             return Ok(list);
         }
     }
+    if session.shell != RemoteShell::Posix {
+        let ports: Vec<PortInfo> = windows::query(session, include_str!("windows_ports.ps1"), &[]).await?;
+        if let Ok(json) = serde_json::to_string(&ports) { cache.put(session_id, "ports", json); }
+        return Ok(ports);
+    }
 
     let (stdout, _, _) = crate::ssh::session_exec_with_output(session,
         r#"
@@ -9832,6 +9864,11 @@ pub async fn kill_pid(
 ) -> Result<String, String> {
     if pid <= 1 {
         return Err(format!("Refusing to kill PID {} (system process)", pid));
+    }
+    if session.shell != RemoteShell::Posix {
+        if pid == 4 { return Err("Cannot terminate the Windows System process".into()); }
+        windows::run(session, "Stop-Process -Id ([int]$args[0]) -Force -Confirm:$false", &[pid.to_string()], 15).await?;
+        return Ok(format!("Process {pid} stopped"));
     }
     let sig = if force { "-9" } else { "-15" };
     let cmd = format!(

@@ -1,4 +1,13 @@
 {
+  "windows": {
+    "services": "Windows 服务",
+    "startupType": "启动类型",
+    "automatic": "自动",
+    "manual": "手动",
+    "serviceSummary": "共 {{total}} 项服务，{{running}} 项正在运行",
+    "confirmService": "确认对服务“{{name}}”执行“{{action}}”？",
+    "pagingFile": "分页文件"
+  },
   "common": {
     "save": "保存",
     "saving": "保存中...",
