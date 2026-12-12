@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, type RefCallback } from 'react'
+import { lazy, Suspense, useState, useEffect, useRef, useCallback, type RefCallback } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { check, type Update } from '@tauri-apps/plugin-updater'
@@ -6,8 +6,9 @@ import { useTranslation } from 'react-i18next'
 import Sidebar, { type Connection as SidebarConnection } from './components/Sidebar'
 import ServerHome from './components/ServerHome'
 import type { ConnectionDraft } from './components/ConnectionDialog'
-import ServerPanel, { type PanelSection } from './components/ServerPanel'
-import { isPanelSection, supportsSection, type RemoteShell } from './components/navigation'
+import { ask } from '@tauri-apps/plugin-dialog'
+import type { UpdateStatus } from './components/panels/UpdatePanel'
+import { isPanelSection, supportsSection, type PanelSection, type RemoteShell } from './components/navigation'
 import type { TerminalHandle } from './components/Terminal'
 import TerminalTabStrip from './components/terminal/TerminalTabStrip'
 import TerminalWorkspace from './components/terminal/TerminalWorkspace'
@@ -21,6 +22,8 @@ import './styles/base.css'
 import './styles/ui.css'
 import './styles/shell.css'
 import './styles/overrides.css'
+
+const ServerPanel = lazy(() => import('./components/ServerPanel'))
 
 interface Settings {
   auto_reconnect: boolean
@@ -108,7 +111,9 @@ function App() {
     tabHistoryRef.current = [tabId, ...tabHistoryRef.current.filter(id => id !== tabId)]
   }, [])
   const [errorDialog, setErrorDialog] = useState<{ visible: boolean; message: string; type: 'auth' | 'network' | 'connection' | 'other' } | null>(null)
-  const [pendingUpdate, setPendingUpdate] = useState<Update | null>(null)
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({ phase: 'idle' })
+  const pendingUpdate = useRef<Update | null>(null)
+  const updating = useRef(false)
   const [connectionErrors, setConnectionErrors] = useState<Map<string, { type: 'auth' | 'network' | 'connection' | 'other'; message: string }>>(new Map())
   const [sessionSections, setSessionSections] = useState<Map<string, PanelSection>>(new Map())
   const [terminalDimensions, setTerminalDimensions] = useState<Map<string, TerminalDimensions>>(new Map())
@@ -354,6 +359,60 @@ function App() {
   }
 
 
+  const handleUpdate = async (startup = false) => {
+    if (updating.current) return
+    updating.current = true
+    if (!startup) setError('')
+    let update = pendingUpdate.current
+    let installing = false
+    try {
+      if (!update) {
+        setUpdateStatus({ phase: 'checking' })
+        update = await check({ timeout: startup ? 15_000 : 30_000 })
+        if (!update) {
+          setUpdateStatus({ phase: 'latest' })
+          return
+        }
+        const { version } = update
+        if (!await ask(t('settings.downloadPrompt', { version }), { title: t('settings.softwareUpdate'), kind: 'info' })) {
+          setUpdateStatus({ phase: 'idle' })
+          return
+        }
+        let downloaded = 0
+        let total = 0
+        let previous = performance.now()
+        setUpdateStatus({ phase: 'downloading', version })
+        await update.download(event => {
+          if (event.event === 'Started') total = event.data.contentLength ?? 0
+          if (event.event !== 'Progress') return
+          downloaded += event.data.chunkLength
+          const now = performance.now()
+          if (now - previous >= 120 || downloaded === total) {
+            setUpdateStatus({ phase: 'downloading', version, downloaded, total })
+            previous = now
+          }
+        }, { timeout: 300_000 })
+        pendingUpdate.current = update
+      }
+      const { version } = update
+      setUpdateStatus({ phase: 'ready', version })
+      if (!await ask(t('settings.installPrompt', { version }), { title: t('settings.updateReadyTitle'), kind: 'info' })) return
+      installing = true
+      setUpdateStatus({ phase: 'installing', version })
+      await update.install()
+      setUpdateStatus({ phase: 'installed', version })
+      const { relaunch } = await import('@tauri-apps/plugin-process')
+      await relaunch()
+    } catch (error) {
+      setUpdateStatus(previous => previous.phase === 'installed' ? previous : { phase: 'error', error: String(error) })
+      if (update) setError(t('settings.updateCheckFailed', { error: String(error) }))
+    } finally {
+      if (installing) pendingUpdate.current = null
+      if (update && pendingUpdate.current !== update) await update.close().catch(() => {})
+      updating.current = false
+    }
+  }
+
   // 挂载时加载设置
   useEffect(() => {
     invoke<Settings>('settings_load').then(s => {
@@ -361,31 +420,7 @@ function App() {
       autoReconnectRef.current = s.auto_reconnect
       closeTabOnDisconnectRef.current = s.close_tab_on_disconnect ?? false
     }).catch(() => {})
-    // ponytail：启动时自动检查更新，下载前先询问用户
-    Promise.race([
-      check(),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Timeout')), 15000)),
-    ]).then(async update => {
-      if (update?.available) {
-        const { ask } = await import('@tauri-apps/plugin-dialog')
-        const yes = await ask(`New version ${update.version} available. Update now?`, { title: 'Update Available', kind: 'info' })
-        if (yes) {
-          showToast(`Downloading v${update.version}...`)
-          try {
-            await update.download()
-            const restart = await ask(`v${update.version} has been downloaded. Restart now to apply the update?`, { title: 'Update Ready', kind: 'info' })
-            if (restart) {
-              await update.install()
-            } else {
-              setPendingUpdate(update)
-              showToast('Update ready. Click "Restart Now" when you are ready.')
-            }
-          } catch (e) {
-            showToast(`Update failed: ${String(e).slice(0, 80)}`)
-          }
-        }
-      }
-    }).catch(() => {})
+    void handleUpdate(true)
   }, [])
 
   const toggleAutoReconnect = async () => {
@@ -876,7 +911,7 @@ function App() {
   const connectingServerIds = Array.from(new Set(sessions.filter(session => connectingTabIds.has(session.tabId) || reconnectingSessions.has(session.tabId)).map(session => session.configId)))
   const showTopBar = Boolean(
     error ||
-    pendingUpdate ||
+    updateStatus.phase === 'ready' ||
     (!terminalOwnsConnectionStatus && (reconnectingSessions.has(activeTabId || '') || toast || isDisconnected))
   )
 
@@ -911,7 +946,10 @@ function App() {
       />
       <main className="main-area">
         {showTopBar && <div className="top-bar">
-          {error && <div className="notice-bar danger">{error}</div>}
+          {error && <div className="notice-bar danger">
+            <span>{error}</span>
+            <button className="ui-icon-btn" aria-label={t('common.close')} onClick={() => setError('')}><Icon name="x" /></button>
+          </div>}
           {!terminalOwnsConnectionStatus && activeTabId && reconnectingSessions.has(activeTabId) && (() => {
             const info = reconnectingSessions.get(activeTabId)!
             return (
@@ -931,10 +969,10 @@ function App() {
               {activeTabId && <button className="ui-btn sm" onClick={() => void reconnectSession(activeTabId)}>{t('common.connect')}</button>}
             </div>
           )}
-          {pendingUpdate && (
+          {updateStatus.phase === 'ready' && (
             <div className="notice-bar info">
-              <span>Update v{pendingUpdate.version} ready</span>
-              <button className="ui-btn primary sm" onClick={async () => { await pendingUpdate.install() }}>Restart Now</button>
+              <span>{t('settings.downloaded', { version: updateStatus.version })}</span>
+              <button className="ui-btn primary sm" onClick={() => void handleUpdate()}>{t('settings.restartNow')}</button>
             </div>
           )}
         </div>}
@@ -965,40 +1003,44 @@ function App() {
             <div className="split-full">
               {sessions.map(s => (
               <div key={s.tabId} className={`server-session ${s.tabId === activeTabId ? 'active' : ''}`}>
-                <ServerPanel
-                  sessionId={s.sessionId}
-                  shell={s.shell}
-                  connHost={s.hostKey}
-                  connUsername={s.username}
-                  section={sessionSections.get(s.tabId) || s.initialSection}
-                  onNavigate={section => navigateSession(s.tabId, section)}
-                  termRef={getTerminalRef(s.tabId)}
-                  onPendingChange={(kind, busy) => {
-                    if (busy) {
-                      const pending = pendingWork.current.get(s.tabId) ?? new Set<string>()
-                      pending.add(kind)
-                      pendingWork.current.set(s.tabId, pending)
-                    } else {
-                      pendingWork.current.get(s.tabId)?.delete(kind)
-                    }
-                  }}
-                  appSettings={settings}
-                  onToggleAutoReconnect={toggleAutoReconnect}
-                  onUpdateSettings={handleUpdateSettings}
-                  isSessionActive={s.tabId === activeTabId}
-                  connectionState={getConnectionState(s.tabId)}
-                  onReconnect={() => void reconnectSession(s.tabId)}
-                  onCancelReconnect={() => cancelReconnect(s.tabId)}
-                  onCloseSession={() => closeSession(s.tabId)}
-                  onNewSession={requestNewSession}
-                  onDuplicateSession={() => void duplicateSession(s.tabId)}
-                  onCloseOtherSessions={() => closeOtherSessions(s.tabId)}
-                  onNextSession={() => activateRelativeSession(1)}
-                  onPreviousSession={() => activateRelativeSession(-1)}
-                  onEditConnection={() => requestEditConnection(s.configId)}
-                  onTerminalDimensionsChange={dimensions => updateTerminalDimensions(s.tabId, dimensions)}
-                  onTerminalBackgroundOutput={() => markTerminalBackgroundOutput(s.tabId)}
-                />
+                <Suspense fallback={<div className="sp-loading">{t('common.loading')}</div>}>
+                  <ServerPanel
+                    sessionId={s.sessionId}
+                    shell={s.shell}
+                    connHost={s.hostKey}
+                    connUsername={s.username}
+                    section={sessionSections.get(s.tabId) || s.initialSection}
+                    onNavigate={section => navigateSession(s.tabId, section)}
+                    termRef={getTerminalRef(s.tabId)}
+                    onPendingChange={(kind, busy) => {
+                      if (busy) {
+                        const pending = pendingWork.current.get(s.tabId) ?? new Set<string>()
+                        pending.add(kind)
+                        pendingWork.current.set(s.tabId, pending)
+                      } else {
+                        pendingWork.current.get(s.tabId)?.delete(kind)
+                      }
+                    }}
+                    updateStatus={updateStatus}
+                    onUpdate={() => void handleUpdate()}
+                    appSettings={settings}
+                    onToggleAutoReconnect={toggleAutoReconnect}
+                    onUpdateSettings={handleUpdateSettings}
+                    isSessionActive={s.tabId === activeTabId}
+                    connectionState={getConnectionState(s.tabId)}
+                    onReconnect={() => void reconnectSession(s.tabId)}
+                    onCancelReconnect={() => cancelReconnect(s.tabId)}
+                    onCloseSession={() => closeSession(s.tabId)}
+                    onNewSession={requestNewSession}
+                    onDuplicateSession={() => void duplicateSession(s.tabId)}
+                    onCloseOtherSessions={() => closeOtherSessions(s.tabId)}
+                    onNextSession={() => activateRelativeSession(1)}
+                    onPreviousSession={() => activateRelativeSession(-1)}
+                    onEditConnection={() => requestEditConnection(s.configId)}
+                    onTerminalDimensionsChange={dimensions => updateTerminalDimensions(s.tabId, dimensions)}
+                    onTerminalBackgroundOutput={() => markTerminalBackgroundOutput(s.tabId)}
+                  />
+                </Suspense>
               </div>
               ))}
               {sessions.length === 0 && (

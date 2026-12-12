@@ -72,7 +72,7 @@ export default function TerminalTabStrip({ sessions, connections, activeId, comm
 
   const handleKeys = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)) return
-    if (renamingId || context || document.querySelector('.ui-overlay, .server-session.active .terminal-modal-backdrop')) return
+    if (renamingId || context || document.querySelector('.ui-overlay, .server-session.active .terminal-modal-backdrop, .server-session.active .fb-dialog-overlay')) return
     const key = event.key.toLowerCase()
     if (event.shiftKey && key === 'k') {
       event.preventDefault()

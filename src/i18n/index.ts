@@ -3,28 +3,28 @@ import { initReactI18next } from 'react-i18next'
 import { invoke } from '@tauri-apps/api/core'
 import en from './en.json'
 import zhCN from './zh-CN.json'
-import zhTW from './zh-TW.json'
-import ja from './ja.json'
-import fr from './fr.json'
-import de from './de.json'
-import ru from './ru.json'
-import ar from './ar.json'
-import pt from './pt.json'
-import ko from './ko.json'
+import type { BackendModule } from 'i18next'
 
-i18n.use(initReactI18next).init({
+const translations = import.meta.glob<Record<string, unknown>>(
+  ['./*.json', '!./en.json', '!./zh-CN.json'], { import: 'default' },
+)
+const backend: BackendModule = {
+  type: 'backend',
+  init() {},
+  read(language, _namespace, callback) {
+    const load = translations['./' + language + '.json']
+    if (!load) return callback(new Error('Unknown locale: ' + language), false)
+    void load().then(messages => callback(null, messages), error => callback(error, false))
+  },
+}
+
+i18n.use(backend).use(initReactI18next).init({
   resources: {
     en: { translation: en },
     'zh-CN': { translation: zhCN },
-    'zh-TW': { translation: zhTW },
-    'ja': { translation: ja },
-    'fr': { translation: fr },
-    'de': { translation: de },
-    'ru': { translation: ru },
-    'ar': { translation: ar },
-    'pt': { translation: pt },
-    'ko': { translation: ko },
   },
+  partialBundledLanguages: true,
+  load: 'currentOnly',
   lng: 'zh-CN',
   fallbackLng: 'en',
   interpolation: { escapeValue: false },

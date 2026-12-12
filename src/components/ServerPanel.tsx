@@ -1,32 +1,31 @@
-import { useState, useEffect, useRef, useCallback, type Ref } from 'react'
-import Dashboard from './panels/Dashboard'
-// ponytail：已移除 InstallLnmp
-// import InstallLnmp from './panels/InstallLnmp'
-import NginxPanel from './panels/NginxPanel'
-// ponytail：PhpPanel 尚未接入
-// import PhpPanel from './panels/PhpPanel'
-import SitesPanel from './panels/SitesPanel'
-import SslPanel from './panels/SslPanel'
-import MonitorPanel from './panels/MonitorPanel'
-import WindowsServices from './panels/WindowsServices'
-import FirewallPanel from './panels/FirewallPanel'
-import PortPanel from './panels/PortPanel'
-import SoftwareRepo from './panels/SoftwareRepo'
-import ServerSettingsPanel from './panels/ServerSettingsPanel'
-import UpdatePanel from './panels/UpdatePanel'
-import SiteLogsPanel from './panels/SiteLogsPanel'
-import BbrPanel from './panels/BbrPanel'
-import DatabasePanel from './panels/DatabasePanel'
-import RedisPanel from './panels/RedisPanel'
-import DockerPanel from './panels/DockerPanel'
-import TunnelPanel from './panels/TunnelPanel'
+import { lazy, Suspense, useState, useEffect, useRef, useCallback, type Ref } from 'react'
+import { useTranslation } from 'react-i18next'
 import Terminal from './Terminal'
+import type { UpdateStatus } from './panels/UpdatePanel'
 import UploadPanel, { type UploadHandle } from './UploadPanel'
 import type { TerminalHandle } from './Terminal'
 import { parseConnectionHost } from './terminal/terminalActions'
 import type { TerminalConnectionState, TerminalDimensions } from './terminal/types'
 import FileBrowser, { type FileBrowserHandle } from './FileBrowser'
 import { isPanelSection, supportsSection, type PanelSection, type RemoteShell } from './navigation'
+
+const Dashboard = lazy(() => import('./panels/Dashboard'))
+const NginxPanel = lazy(() => import('./panels/NginxPanel'))
+const SitesPanel = lazy(() => import('./panels/SitesPanel'))
+const SslPanel = lazy(() => import('./panels/SslPanel'))
+const MonitorPanel = lazy(() => import('./panels/MonitorPanel'))
+const WindowsServices = lazy(() => import('./panels/WindowsServices'))
+const FirewallPanel = lazy(() => import('./panels/FirewallPanel'))
+const PortPanel = lazy(() => import('./panels/PortPanel'))
+const SoftwareRepo = lazy(() => import('./panels/SoftwareRepo'))
+const ServerSettingsPanel = lazy(() => import('./panels/ServerSettingsPanel'))
+const UpdatePanel = lazy(() => import('./panels/UpdatePanel'))
+const SiteLogsPanel = lazy(() => import('./panels/SiteLogsPanel'))
+const BbrPanel = lazy(() => import('./panels/BbrPanel'))
+const DatabasePanel = lazy(() => import('./panels/DatabasePanel'))
+const RedisPanel = lazy(() => import('./panels/RedisPanel'))
+const DockerPanel = lazy(() => import('./panels/DockerPanel'))
+const TunnelPanel = lazy(() => import('./panels/TunnelPanel'))
 
 export type { PanelSection }
 
@@ -53,6 +52,8 @@ interface ServerPanelProps {
   onNavigate: (section: PanelSection) => void
   termRef?: Ref<TerminalHandle>
   onPendingChange?: (kind: string, busy: boolean) => void
+  updateStatus?: UpdateStatus
+  onUpdate?: () => void
   appSettings?: AppSettings
   onToggleAutoReconnect?: () => void
   onUpdateSettings?: (settings: Partial<AppSettings>) => Promise<void>
@@ -71,7 +72,9 @@ interface ServerPanelProps {
   onTerminalBackgroundOutput?: () => void
 }
 
-export default function ServerPanel({ sessionId, shell = 'posix', connHost, connUsername, section, onNavigate, termRef, onPendingChange, appSettings, onToggleAutoReconnect, onUpdateSettings, isSessionActive = true, connectionState, onReconnect, onCancelReconnect, onCloseSession, onNewSession, onDuplicateSession, onCloseOtherSessions, onNextSession, onPreviousSession, onEditConnection, onTerminalDimensionsChange, onTerminalBackgroundOutput }: ServerPanelProps) {
+export default function ServerPanel({ sessionId, shell = 'posix', connHost, connUsername, section, onNavigate, termRef, onPendingChange, updateStatus, onUpdate, appSettings, onToggleAutoReconnect, onUpdateSettings, isSessionActive = true, connectionState, onReconnect, onCancelReconnect, onCloseSession, onNewSession, onDuplicateSession, onCloseOtherSessions, onNextSession, onPreviousSession, onEditConnection, onTerminalDimensionsChange, onTerminalBackgroundOutput }: ServerPanelProps) {
+  const { t } = useTranslation()
+  const loading = <div className="sp-loading">{t('common.loading')}</div>
   const terminalHandleRef = useRef<TerminalHandle | null>(null)
   const setTerminalHandle = useCallback((handle: TerminalHandle | null) => {
     terminalHandleRef.current = handle
@@ -80,6 +83,7 @@ export default function ServerPanel({ sessionId, shell = 'posix', connHost, conn
   }, [termRef])
   const isWindows = shell !== 'posix'
   const activeSection: PanelSection = supportsSection(section, shell) ? section : 'dashboard'
+  const isConnected = !connectionState || connectionState.kind === 'connected'
   const isTerminalActive = isSessionActive && activeSection === 'terminal'
   const [mountedSections, setMountedSections] = useState<Set<PanelSection>>(() => new Set(['terminal', activeSection]))
   const [jumpToPath, setJumpToPath] = useState<string | null>(null)
@@ -149,26 +153,21 @@ export default function ServerPanel({ sessionId, shell = 'posix', connHost, conn
   const renderContent = () => {
     switch (activeSection) {
       case 'dashboard':
-        return <Dashboard sessionId={sessionId} onNavigate={handleNavigate} />
+        return <Dashboard key={sessionId} sessionId={isConnected ? sessionId : null} isActive={isSessionActive} onNavigate={handleNavigate} />
       case 'services':
         return <WindowsServices key={sessionId} sessionId={sessionId} />
-      // case 'install':
-      //   return <InstallLnmp sessionId={sessionId} onInstallationComplete={onReconnect} />
       case 'nginx':
         return <NginxPanel sessionId={sessionId} />
-      // case 'php':
-      //   return <PhpPanel sessionId={sessionId} />
       case 'logs':
         return <SiteLogsPanel sessionId={sessionId} />
       case 'ssl':
         return <SslPanel sessionId={sessionId} />
       case 'monitor':
-        return <MonitorPanel key={sessionId} sessionId={connectionState && connectionState.kind !== 'connected' ? null : sessionId} isActive={isSessionActive} isWindows={isWindows} />
+        return <MonitorPanel key={sessionId} sessionId={isConnected ? sessionId : null} isActive={isSessionActive} isWindows={isWindows} />
       case 'firewall':
         return <FirewallPanel sessionId={sessionId} />
       case 'port':
         return <PortPanel sessionId={sessionId} isWindows={isWindows} />
-      // case 'software'：已移除，下面始终挂载
       case 'bbr':
         return <BbrPanel sessionId={sessionId} />
       case 'database':
@@ -216,18 +215,20 @@ export default function ServerPanel({ sessionId, shell = 'posix', connHost, conn
           />
         </div>
         {isMounted('files') && <div style={{ display: activeSection === 'files' ? 'block' : 'none', height: '100%' }}>
-          <FileBrowser sessionId={sessionId} shell={shell} connHost={connHost} connUsername={connUsername} jumpToPath={jumpToPath} ref={fileBrowserRef} onCdHere={handleCdHere} onPendingChange={busy => onPendingChange?.('files', busy)} onStartUpload={files => uploadRef.current?.enqueue(sessionId, files)} onNavigateToSoftware={() => setActiveSection('software')} />
+          <FileBrowser isActive={isSessionActive && activeSection === 'files'} sessionId={sessionId} shell={shell} connHost={connHost} connUsername={connUsername} jumpToPath={jumpToPath} ref={fileBrowserRef} onCdHere={handleCdHere} onPendingChange={busy => onPendingChange?.('files', busy)} onStartUpload={files => uploadRef.current?.enqueue(sessionId, files)} onNavigateToSoftware={() => setActiveSection('software')} />
         </div>}
         {isMounted('sites') && <div style={{ display: activeSection === 'sites' ? 'block' : 'none', height: '100%' }}>
-          <SitesPanel sessionId={sessionId} onOpenFolder={handleInternalOpenFolder} visible={activeSection === 'sites'} onNavigateToSoftware={() => setActiveSection('software')} />
+          <Suspense fallback={loading}><SitesPanel sessionId={sessionId} onOpenFolder={handleInternalOpenFolder} visible={isSessionActive && activeSection === 'sites'} onNavigateToSoftware={() => setActiveSection('software')} /></Suspense>
         </div>}
         {isMounted('software') && <div style={{ display: activeSection === 'software' ? 'block' : 'none', height: '100%' }}>
-          <SoftwareRepo sessionId={sessionId} />
+          <Suspense fallback={loading}><SoftwareRepo sessionId={sessionId} /></Suspense>
         </div>}
         {isMounted('update') && <div style={{ display: activeSection === 'update' ? 'block' : 'none', height: '100%' }}>
-          <UpdatePanel />
+          <Suspense fallback={loading}>{updateStatus && onUpdate && <UpdatePanel status={updateStatus} onUpdate={onUpdate} />}</Suspense>
         </div>}
-        {activeSection !== 'terminal' && activeSection !== 'files' && activeSection !== 'sites' && activeSection !== 'software' && activeSection !== 'update' && renderContent()}
+        {activeSection !== 'terminal' && activeSection !== 'files' && activeSection !== 'sites' && activeSection !== 'software' && activeSection !== 'update' && (
+          <Suspense fallback={loading}>{renderContent()}</Suspense>
+        )}
       </div>
       {sessionId && isMounted('files') && (
         <UploadPanel

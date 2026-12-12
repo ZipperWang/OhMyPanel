@@ -61,6 +61,7 @@ beforeEach(async () => {
   root = createRoot(container)
   await act(async () => root.render(<App />))
   await click('.home-card-bottom button')
+  await act(async () => { await import('../src/components/ServerPanel') })
   expect(selected()).toBe('sid-1')
 })
 

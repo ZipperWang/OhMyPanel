@@ -271,7 +271,7 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
   }, [focusTerminal, showNotice, t])
 
   const pasteText = useCallback((text: string) => {
-    if (!text || !sidRef.current || connectionKindRef.current !== 'connected') return
+    if (!activeRef.current || !text || !sidRef.current || connectionKindRef.current !== 'connected') return
     const guard = getPasteGuard(text)
     if (guard.kind) {
       setPendingPaste({ text, kind: guard.kind, lineCount: guard.lineCount })
@@ -286,7 +286,9 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
 
   const pasteFromClipboard = useCallback(async () => {
     try {
-      pasteText(await navigator.clipboard.readText())
+      const target = sidRef.current
+      const text = await navigator.clipboard.readText()
+      if (target === sidRef.current) pasteText(text)
     } catch {
       showNotice(t('terminal.paste.clipboardUnavailable'))
     }

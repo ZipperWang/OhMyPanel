@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { getVersion } from '@tauri-apps/api/app'
 import { open } from '@tauri-apps/plugin-shell'
@@ -49,6 +49,7 @@ interface ServiceStatus {
 
 interface DashboardProps {
   sessionId: string | null
+  isActive?: boolean
   onNavigate?: (section: string) => void
 }
 
@@ -90,7 +91,7 @@ function StatTile({ icon, label, value, percent, color, detail }: { icon: IconNa
   )
 }
 
-export default function Dashboard({ sessionId, onNavigate }: DashboardProps) {
+export default function Dashboard({ sessionId, isActive = true, onNavigate }: DashboardProps) {
   const { t } = useTranslation()
   const [sysInfo, setSysInfo] = useState<SystemInfo | null>(null)
   const [services, setServices] = useState<ServiceStatus[]>([])
@@ -100,8 +101,10 @@ export default function Dashboard({ sessionId, onNavigate }: DashboardProps) {
 
   useEffect(() => { getVersion().then(setAppVersion).catch(() => {}) }, [])
 
-  const fetchData = async () => {
-    if (!sessionId) return
+  const pending = useRef(false)
+  const fetchData = useCallback(async () => {
+    if (!sessionId || !isActive || document.hidden || pending.current) return
+    pending.current = true
     setLoading(true)
     setError('')
     try {
@@ -114,36 +117,27 @@ export default function Dashboard({ sessionId, onNavigate }: DashboardProps) {
     } catch (e) {
       setError(String(e))
     } finally {
+      pending.current = false
       setLoading(false)
     }
-  }
+  }, [sessionId, isActive])
 
   useEffect(() => {
-    fetchData()
-    // 仅在标签页可见时每 30 秒自动刷新
-    let interval: number | undefined
-    
-    const handleVisibilityChange = () => {
-      if (document.hidden) {
-        // 标签页隐藏，清除定时器以停止轮询
-        if (interval) clearInterval(interval)
-        interval = undefined
-      } else {
-        // 标签页可见，立即刷新并重新开始轮询
-        fetchData()
-        interval = setInterval(fetchData, 30000)
-      }
+    if (!sessionId || !isActive) return
+    let interval: ReturnType<typeof setInterval> | undefined
+    const refresh = () => {
+      clearInterval(interval)
+      if (document.hidden) return
+      void fetchData()
+      interval = setInterval(fetchData, 30_000)
     }
-    
-    // 开始轮询
-    interval = setInterval(fetchData, 30000)
-    document.addEventListener('visibilitychange', handleVisibilityChange)
-    
+    refresh()
+    document.addEventListener('visibilitychange', refresh)
     return () => {
-      if (interval) clearInterval(interval)
-      document.removeEventListener('visibilitychange', handleVisibilityChange)
+      clearInterval(interval)
+      document.removeEventListener('visibilitychange', refresh)
     }
-  }, [sessionId])
+  }, [fetchData, sessionId, isActive])
 
   if (!sessionId) {
     return <div className="sp-empty">{t('dashboard.connectToView')}</div>

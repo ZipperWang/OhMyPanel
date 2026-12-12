@@ -1,9 +1,9 @@
-import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, useImperativeHandle, forwardRef } from 'react'
+import { lazy, Suspense, useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, useImperativeHandle, forwardRef } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
 import { useTranslation } from 'react-i18next'
-import CodeEditor, { type CodeEditorHandle } from './editor/CodeEditor'
+import type { CodeEditorHandle } from './editor/CodeEditor'
 import DelimitedPreview from './editor/DelimitedPreview'
 import type { Delimiter } from './editor/delimitedText'
 import { detectLanguage, LANGUAGES, type LanguageId } from './editor/languages'
@@ -14,6 +14,7 @@ import './FileBrowserNavigation.css'
 
 // 与后端 session_read_file 的上限保持一致
 const MAX_EDITABLE_SIZE = 3 * 1024 * 1024
+const CodeEditor = lazy(() => import('./editor/CodeEditor'))
 const MAX_DIRECTORY_HISTORY = 80
 const MAX_RECENT_FOLDERS = 12
 
@@ -28,6 +29,7 @@ interface FileEntry {
 }
 
 interface FileBrowserProps {
+  isActive?: boolean
   sessionId: string | null
   shell?: RemoteShell
   connHost?: string
@@ -206,7 +208,7 @@ const RefreshIcon = () => (
   </svg>
 )
 
-export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrowser({ sessionId, shell = 'posix', connHost, connUsername, jumpToPath, onCdHere, onPendingChange, onStartUpload, onNavigateToSoftware }, ref) {
+export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrowser({ sessionId, isActive = true, shell = 'posix', connHost, connUsername, jumpToPath, onCdHere, onPendingChange, onStartUpload, onNavigateToSoftware }, ref) {
   const { t } = useTranslation()
   const isWindows = shell !== 'posix'
   const nameKey = useCallback((name: string) => isWindows ? name.toLowerCase() : name, [isWindows])
@@ -505,9 +507,14 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
   useImperativeHandle(ref, () => ({
     jumpToPath: (path: string) => navigateTo(path),
     refreshCurrentDirectory: () => refreshVisibleDirectory(currentPath),
-    // ponytail：暴露 focus()，使父组件切换标签页时可以将焦点移到这里，修复键盘快捷键问题
-    focus: () => fileBrowserRef.current?.focus()
-  }), [navigateTo, refreshVisibleDirectory, currentPath])
+    focus: () => {
+      if (editor && !editor.minimized) {
+        if (editor.delimited?.view !== 'table') codeEditorRef.current?.focus()
+      } else {
+        fileBrowserRef.current?.focus()
+      }
+    },
+  }), [navigateTo, refreshVisibleDirectory, currentPath, editor])
 
   // 获取当前目录中的唯一文件名
   const getUniqueName = useCallback((name: string, reserved: Set<string>) => {
@@ -1676,7 +1683,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const el = e.target
-      if (e.defaultPrevented || !(el instanceof HTMLElement) || !fileBrowserRef.current?.contains(el)) return
+      if ((editor && !editor.minimized) || e.defaultPrevented || !(el instanceof HTMLElement) || !fileBrowserRef.current?.contains(el)) return
       if (el.closest('.fb-dialog-overlay, input, textarea, select') || el.isContentEditable) return
 
       if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
@@ -2732,7 +2739,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
   )
 
   const editorSessionChanged = !!editor && editor.sessionId !== sessionId
-  const editorHidden = !sessionId || (editorSessionChanged && !editor?.dirty)
+  const editorHidden = !isActive || (editorSessionChanged && !editor?.dirty)
 
   return (
     <>
@@ -2791,7 +2798,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
                   <button className="fb-editor-btn maximize" title={t('files.restore')} aria-label={t('files.restore')}>❐</button>
                 ) : (
                   <>
-                    <button className="fb-editor-btn minimize" onClick={() => setEditor(prev => prev && { ...prev, minimized: true })} title={t('files.minimize')} aria-label={t('files.minimize')}>—</button>
+                    <button className="fb-editor-btn minimize" onClick={() => { setEditor(prev => prev && { ...prev, minimized: true }); fileBrowserRef.current?.focus() }} title={t('files.minimize')} aria-label={t('files.minimize')}>—</button>
                     <button className="fb-editor-btn maximize" onClick={() => setEditor(prev => prev && { ...prev, maximized: !prev.maximized })} title={editor.maximized ? t('files.restore') : t('files.maximize')} aria-label={editor.maximized ? t('files.restore') : t('files.maximize')}>
                       {editor.maximized ? '❐' : '▢'}
                     </button>
@@ -2819,16 +2826,18 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
               </div>
             )}
             {(!editor.delimited || editor.delimited.sourceOpened) && (
-              <CodeEditor
-                key={editor.id}
-                ref={codeEditorRef}
-                className="fb-editor-content"
-                hidden={editorHidden || editor.minimized || editor.delimited?.view === 'table'}
-                initialContent={editor.initialContent}
-                language={editor.language}
-                onDirtyChange={handleEditorDirtyChange}
-                onSave={handleSaveFile}
-              />
+              <Suspense fallback={<div className="sp-loading">{t('common.loading')}</div>}>
+                <CodeEditor
+                  key={editor.id}
+                  ref={codeEditorRef}
+                  className="fb-editor-content"
+                  hidden={editorHidden || editor.minimized || editor.delimited?.view === 'table'}
+                  initialContent={editor.initialContent}
+                  language={editor.language}
+                  onDirtyChange={handleEditorDirtyChange}
+                  onSave={handleSaveFile}
+                />
+              </Suspense>
             )}
           </div>
         </div>

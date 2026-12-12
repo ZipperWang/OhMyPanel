@@ -42,7 +42,6 @@ export default function MonitorPanel({ sessionId, isActive = true, isWindows }: 
   const [interval, setInterval_] = useState(5)
   const [autoRefresh, setAutoRefresh] = useState(true)
   const [history, setHistory] = useState<{ cpu: number; mem: number; ts: number }[]>([])
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const pending = useRef(false)
 
   const fetchData = useCallback(async () => {
@@ -53,7 +52,6 @@ export default function MonitorPanel({ sessionId, isActive = true, isWindows }: 
     try {
       const result = await invoke<MonitorData>('server_get_monitor_data', { sessionId })
       setData(result)
-    // 添加到历史记录（保留最近 60 个点）
       setHistory((prev) => {
         const next = [...prev, {
           cpu: result.cpu_percent,
@@ -71,16 +69,24 @@ export default function MonitorPanel({ sessionId, isActive = true, isWindows }: 
   }, [sessionId, isActive])
 
   useEffect(() => {
-    fetchData()
-  }, [fetchData])
+    if (!sessionId || !isActive) return
+    void fetchData()
+  }, [fetchData, sessionId, isActive])
 
   useEffect(() => {
-    if (intervalRef.current) clearInterval(intervalRef.current)
-    if (autoRefresh && sessionId && isActive) {
-      intervalRef.current = setInterval(fetchData, interval * 1000)
+    if (!sessionId || !isActive || !autoRefresh) return
+    let timer: ReturnType<typeof setInterval> | undefined
+    const refresh = () => {
+      clearInterval(timer)
+      if (document.hidden) return
+      void fetchData()
+      timer = setInterval(fetchData, interval * 1000)
     }
+    if (!document.hidden) timer = setInterval(fetchData, interval * 1000)
+    document.addEventListener('visibilitychange', refresh)
     return () => {
-      if (intervalRef.current) clearInterval(intervalRef.current)
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
     }
   }, [autoRefresh, interval, fetchData, sessionId, isActive])
 
