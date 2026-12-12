@@ -569,6 +569,7 @@
     "removedFromFavorites": "ブックマークを削除しました: {{path}}",
     "binaryOrLarge": "バイナリまたは大容量ファイル — ターミナルを使用してください\nまたは右クリック「ローカルPCに保存」でダウンロードして開く",
     "editorLanguage": "言語",
+    "changedOnServer": "サーバー上の「{{name}}」が変更されました。編集中の内容で上書きしますか？キャンセルすると編集を続けられます。",
     "editorSessionChanged": "SSH セッションが切り替わりました。変更内容をコピーし、リモートファイルを開き直してから保存してください。",
     "plainText": "プレーンテキスト",
     "csvPreview": {

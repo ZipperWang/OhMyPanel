@@ -569,6 +569,7 @@
     "removedFromFavorites": "已移除書籤: {{path}}",
     "binaryOrLarge": "二進位或大檔案 — 請使用終端機\n或右鍵「儲存到本機電腦」開啟",
     "editorLanguage": "語言",
+    "changedOnServer": "伺服器上的「{{name}}」已被修改。要用編輯器中的內容覆寫最新版本嗎？取消可保留本機修改。",
     "editorSessionChanged": "SSH 工作階段已切換。請先複製修改內容，再重新開啟遠端檔案以儲存。",
     "plainText": "純文字",
     "csvPreview": {

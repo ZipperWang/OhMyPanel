@@ -569,6 +569,7 @@
     "removedFromFavorites": "已移除书签: {{path}}",
     "binaryOrLarge": "二进制或大文件 — 请使用终端\n或右键「保存到本地电脑」打开",
     "editorLanguage": "语言",
+    "changedOnServer": "服务器上的「{{name}}」已被修改。要用编辑器里的内容覆盖最新版本吗？取消可保留本地修改。",
     "editorSessionChanged": "SSH 会话已切换。请先复制修改内容，再重新打开远程文件进行保存。",
     "plainText": "纯文本",
     "csvPreview": {

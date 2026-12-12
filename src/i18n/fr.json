@@ -569,6 +569,7 @@
     "removedFromFavorites": "Signet supprimé : {{path}}",
     "binaryOrLarge": "Fichier binaire ou volumineux — utilisez le terminal\nOu clic droit \"Enregistrer sur l'ordinateur local\" pour télécharger et ouvrir",
     "editorLanguage": "Langage",
+    "changedOnServer": "« {{name}} » a été modifié sur le serveur. Remplacer la nouvelle version par vos modifications ? Annulez pour continuer la saisie.",
     "editorSessionChanged": "La session SSH a changé. Copiez vos modifications, puis rouvrez le fichier distant pour les enregistrer.",
     "plainText": "Texte brut",
     "csvPreview": {

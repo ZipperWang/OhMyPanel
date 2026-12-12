@@ -61,15 +61,9 @@ impl SshCache {
 
 /// 解析 curl -# 进度条输出，提取百分比
 fn parse_curl_progress(line: &str) -> Option<f64> {
-    // curl -# 输出类似 "### 45.2%" 或 "#=#=# 100%" 的行
-    // 查找百分比模式
-    if let Some(idx) = line.rfind('%') {
-        let before = line[..idx].trim_end_matches(|c: char| !c.is_ascii_digit() && c != '.');
-        if let Ok(pct) = before.parse::<f64>() {
-            return Some(pct);
-        }
-    }
-    None
+    let (prefix, _) = line.rsplit_once('%')?;
+    let number = prefix.split_whitespace().next_back()?.parse::<f64>().ok()?;
+    (0.0..=100.0).contains(&number).then_some(number)
 }
 
 /// 服务器转发给我们的连接（远程转发，ssh -R）。
@@ -172,18 +166,16 @@ pub struct ConnectInfo {
     pub rows: u32,
 }
 
-struct ChannelOpen {
-    reply: tokio::sync::oneshot::Sender<russh::Channel<client::Msg>>,
-}
-
 #[derive(Clone)]
 pub struct SshSession {
     pub shell: RemoteShell,
     pub handle: Arc<Mutex<client::Handle<SshHandler>>>,
     pub input_tx: mpsc::Sender<Vec<u8>>,
     pub resize_tx: mpsc::Sender<(u32, u32)>,
-    pub channel_open_tx: mpsc::Sender<ChannelOpen>,
+    retired: Arc<AtomicBool>,
     pub connect_info: ConnectInfo,
+    pub save_ctrl: Arc<std::sync::Mutex<std::sync::Weak<TransferControl>>>,
+    preview_dir: Arc<tokio::sync::OnceCell<tempfile::TempDir>>,
     pub sftp_cache: Arc<tokio::sync::Mutex<Option<(Arc<russh_sftp::client::SftpSession>, tokio::time::Instant)>>>,
     pub forwarded_reg: Arc<std::sync::Mutex<HashMap<u32, mpsc::UnboundedSender<ForwardedTcpip>>>>,
 }
@@ -197,6 +189,7 @@ pub enum RemoteShell {
 }
 
 /// 控制活动文件传输的暂停或停止（保存到本地）。
+#[derive(Default)]
 pub struct TransferControl {
     pub paused: AtomicBool,
     pub stopped: AtomicBool,
@@ -313,20 +306,17 @@ async fn authenticate_handle(
     }
 }
 
+#[derive(Clone)]
 pub struct SshManager {
-    sessions: std::sync::RwLock<HashMap<String, SshSession>>,
-    pub app_handle: Option<AppHandle>,
+    sessions: Arc<std::sync::RwLock<HashMap<String, SshSession>>>,
     pub cache: Arc<SshCache>,
-    pub transfer_ctrl: std::sync::Mutex<Option<Arc<TransferControl>>>,
 }
 
 impl SshManager {
     pub fn new() -> Self {
         Self {
-            sessions: std::sync::RwLock::new(HashMap::new()),
-            app_handle: None,
+            sessions: Arc::default(),
             cache: Arc::new(SshCache::new()),
-            transfer_ctrl: std::sync::Mutex::new(None),
         }
     }
 
@@ -350,10 +340,10 @@ impl SshManager {
         };
         let mut config = client::Config::default();
         config.inactivity_timeout = Some(std::time::Duration::from_secs(20));
-        let addr = format!("{}:{}", host, port);
+        let addr = (host.trim_matches(['[', ']']), port);
         let mut handle = tokio::time::timeout(
             std::time::Duration::from_secs(15),
-            client::connect(Arc::new(config), &addr, handler),
+            client::connect(Arc::new(config), addr, handler),
         )
         .await
         .map_err(|_| format!("Credential verification timed out for {}:{}", host, port))?
@@ -374,39 +364,7 @@ impl SshManager {
         result
     }
 
-    pub async fn connect(
-        &self,
-        session_id: String,
-        host: String,
-        port: u16,
-        username: String,
-        connection_id: Option<String>,
-        password: Option<String>,
-        key_path: Option<String>,
-        host_key: PublicKey,
-        app_handle: AppHandle,
-        cols: u32,
-        rows: u32,
-    ) -> Result<(), String> {
-        let session = Self::do_connect(
-            session_id.clone(),
-            host,
-            port,
-            username,
-            connection_id,
-            password,
-            key_path,
-            Some(host_key),
-            app_handle.clone(),
-            cols,
-            rows,
-        )
-        .await?;
-        self.sessions.write().unwrap().insert(session_id, session);
-        Ok(())
-    }
-
-    pub fn insert_session(&self, session_id: String, session: SshSession, _app_handle: AppHandle) {
+    pub fn insert_session(&self, session_id: String, session: SshSession) {
         self.sessions.write().unwrap().insert(session_id, session);
     }
 
@@ -438,7 +396,7 @@ impl SshManager {
         password: Option<String>,
         key_path: Option<String>,
         trusted_host_key: Option<PublicKey>,
-        app_handle: AppHandle,
+        app_handle: AppHandle<impl tauri::Runtime>,
         cols: u32,
         rows: u32,
     ) -> Result<SshSession, String> {
@@ -455,11 +413,11 @@ impl SshManager {
         ssh_config.keepalive_max = 3;
         ssh_config.inactivity_timeout = Some(std::time::Duration::from_secs(60));
         let config = Arc::new(ssh_config);
-        let addr_str = format!("{}:{}", host, port);
+        let addr = (host.trim_matches(['[', ']']), port);
         // ponytail：TCP+SSH 握手超时 15 秒，防止无法访问服务器时无限等待
         let mut sh = match tokio::time::timeout(
             std::time::Duration::from_secs(15),
-            client::connect(config, &addr_str, handler),
+            client::connect(config, addr, handler),
         )
         .await
         {
@@ -506,66 +464,46 @@ impl SshManager {
 
         let (input_tx, mut input_rx) = mpsc::channel::<Vec<u8>>(256);
         let (resize_tx, mut resize_rx) = mpsc::channel::<(u32, u32)>(32);
-        let (channel_open_tx, handle_rx) = mpsc::channel::<ChannelOpen>(8);
-
         let handle = Arc::new(Mutex::new(sh));
-        let handle_for_task = handle.clone();
-
-        let sid = session_id.clone();
-        let ah = app_handle.clone();
-
-        // 后台任务：持有 shell 通道并处理通道打开请求
+        let retired = Arc::new(AtomicBool::new(false));
+        let inactive = retired.clone();
         tokio::spawn(async move {
-            let mut handle_rx: Option<mpsc::Receiver<ChannelOpen>> = Some(handle_rx);
-
-            loop {
+            let mut decoder = encoding_rs::UTF_8.new_decoder_without_bom_handling();
+            let reason = loop {
                 tokio::select! {
                     msg = channel.wait() => {
                         match msg {
-                            Some(ChannelMsg::Data { data }) => {
-                                let text = String::from_utf8_lossy(&data).to_string();
-                                let _ = ah.emit(
-                                    "ssh-output",
-                                    serde_json::json!({ "sessionId": sid, "data": text }),
-                                );
-                            }
-                            Some(ChannelMsg::Close) | Some(ChannelMsg::Eof) | None => {
-                                let _ = ah.emit("ssh-disconnected", serde_json::json!({
-                                    "sessionId": sid,
-                                    "reason": "Connection lost",
-                                }));
-                                // 关闭此会话的所有隧道
-                                if let Some(tm) = ah.try_state::<Arc<tokio::sync::Mutex<TunnelManager>>>() {
-                                    tm.lock().await.close_session_tunnels(&sid).await;
+                            Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, ext: 1 }) => {
+                                if inactive.load(Ordering::Relaxed) { return; }
+                                let mut text = String::with_capacity(decoder.max_utf8_buffer_length(data.len()).unwrap());
+                                let _ = decoder.decode_to_string(&data, &mut text, false);
+                                if !text.is_empty() {
+                                    let _ = app_handle.emit("ssh-output", serde_json::json!({
+                                        "sessionId": session_id, "data": text,
+                                    }));
                                 }
-                                break;
                             }
+                            Some(ChannelMsg::Close) | Some(ChannelMsg::Eof) | None => break "Connection lost",
                             _ => {}
                         }
                     }
-                    Some(data) = input_rx.recv() => {
+                    input = input_rx.recv() => {
+                        let Some(data) = input else { return };
                         if channel.data(&mut Cursor::new(&data)).await.is_err() {
-                            let _ = ah.emit("ssh-disconnected", serde_json::json!({
-                                "sessionId": sid,
-                                "reason": "Send failed",
-                            }));
-                            if let Some(tm) = ah.try_state::<Arc<tokio::sync::Mutex<TunnelManager>>>() {
-                                tm.lock().await.close_session_tunnels(&sid).await;
-                            }
-                            break;
+                            break "Send failed";
                         }
                     }
                     Some((cols, rows)) = resize_rx.recv() => {
                         let _ = channel.window_change(cols, rows, 0, 0).await;
                     }
-                    Some(req) = async {
-                        handle_rx.as_mut()?.recv().await
-                    } => {
-                        let h = handle_for_task.lock().await;
-                        if let Ok(ch) = h.channel_open_session().await {
-                            let _ = req.reply.send(ch);
-                        }
-                    }
+                }
+            };
+            if !inactive.load(Ordering::Relaxed) {
+                let _ = app_handle.emit("ssh-disconnected", serde_json::json!({
+                    "sessionId": session_id, "reason": reason,
+                }));
+                if let Some(tm) = app_handle.try_state::<Arc<tokio::sync::Mutex<TunnelManager>>>() {
+                    tm.lock().await.close_session_tunnels(&session_id).await;
                 }
             }
         });
@@ -587,8 +525,10 @@ impl SshManager {
             handle,
             input_tx,
             resize_tx,
-            channel_open_tx,
+            retired,
             connect_info,
+            save_ctrl: Arc::default(),
+            preview_dir: Arc::default(),
             sftp_cache: Arc::new(tokio::sync::Mutex::new(None)),
             forwarded_reg,
         };
@@ -600,871 +540,10 @@ impl SshManager {
                 session.shell = RemoteShell::PowerShell;
             }
         }
+        if session.input_tx.is_closed() {
+            return Err("SSH shell closed during connection".into());
+        }
         Ok(session)
-    }
-
-    pub async fn input(&self, session_id: &str, data: &[u8]) -> Result<(), String> {
-        let session = self.get_session(session_id)?;
-        session
-            .input_tx
-            .send(data.to_vec())
-            .await
-            .map_err(|_| "Failed to send input".to_string())
-    }
-
-    pub async fn resize(&self, session_id: &str, cols: u32, rows: u32) -> Result<(), String> {
-        let session = self.get_session(session_id)?;
-        session
-            .resize_tx
-            .send((cols, rows))
-            .await
-            .map_err(|_| "Failed to send resize".to_string())
-    }
-
-    pub async fn get_cwd(&self, session_id: &str) -> Result<String, String> {
-        let session = self.get_session(session_id)?;
-        session_open_sftp(&session).await?.canonicalize(".").await.map_err(|e| e.to_string())
-    }
-
-    pub async fn open_channel(&self, session_id: &str) -> Result<russh::Channel<client::Msg>, String> {
-        let session = self.get_session(session_id)?;
-        session_open_channel(&session).await
-    }
-
-    pub async fn exec_with_output(
-        &self,
-        session_id: &str,
-        cmd: &str,
-        timeout_secs: u64,
-    ) -> Result<(String, String, i32), String> {
-        let session = self.get_session(session_id)?;
-        session_exec_with_output(&session, cmd, timeout_secs).await
-    }
-
-    async fn open_sftp(&self, session_id: &str) -> Result<Arc<russh_sftp::client::SftpSession>, String> {
-        let session = self.get_session(session_id)?;
-        session_open_sftp(&session).await
-    }
-
-    /// ponytail：使缓存的 SFTP 会话失效，以便下一次 open_sftp 创建新会话
-    pub fn sftp_reset(&self, session_id: &str) {
-        if let Ok(session) = self.get_session(session_id) {
-            if let Ok(mut cache) = session.sftp_cache.try_lock() {
-                *cache = None;
-            }
-        }
-    }
-
-    pub async fn list_dir(&self, session_id: &str, path: &str) -> Result<String, String> {
-        let sftp = self.open_sftp(session_id).await?;
-        let entries = sftp.read_dir(path).await
-            .map_err(|e| format!("Failed to read directory: {}", e))?;
-        let mut files: Vec<serde_json::Value> = Vec::new();
-        for entry in entries {
-            let meta = entry.metadata();
-            files.push(serde_json::json!({
-                "name": entry.file_name(),
-                "isDir": meta.is_dir(),
-                "isSymlink": meta.is_symlink(),
-                "size": meta.len(),
-                "permissions": format!("{}", meta.permissions()),
-                "mtime": meta.mtime.unwrap_or(0),
-                "owner": meta.user.as_deref().unwrap_or(""),
-            }));
-        }
-        // 不要关闭 SFTP 会话；通过缓存保持连接以便复用
-        serde_json::to_string(&files).map_err(|e| format!("JSON error: {}", e))
-    }
-
-    /// 检查路径是否存在并返回其类型（文件/目录）
-    pub async fn stat_file(&self, session_id: &str, path: &str) -> Result<serde_json::Value, String> {
-        let sftp = self.open_sftp(session_id).await?;
-        let meta = sftp.metadata(path).await
-            .map_err(|e| format!("Path does not exist: {}", e))?;
-        let is_dir = meta.is_dir();
-        let is_symlink = meta.is_symlink();
-        // 如果既不是目录也不是符号链接，则为文件
-        let is_file = !is_dir && !is_symlink;
-        Ok(serde_json::json!({
-            "exists": true,
-            "isDir": is_dir,
-            "isFile": is_file,
-            "isSymlink": is_symlink,
-            "size": meta.len(),
-        }))
-    }
-
-    pub async fn read_file(&self, session_id: &str, path: &str) -> Result<String, String> {
-        let sftp = self.open_sftp(session_id).await?;
-        use tokio::io::AsyncReadExt;
-        let mut file = sftp.open(path).await
-            .map_err(|e| format!("Failed to open file: {}", e))?;
-        let mut content = Vec::new();
-        file.read_to_end(&mut content).await
-            .map_err(|e| format!("Failed to read file: {}", e))?;
-        // 不要关闭 SFTP 会话；通过缓存保持连接以便复用
-        if content.len() > 1024 * 1024 {
-            Ok(String::from_utf8_lossy(&content[..1024 * 1024]).to_string())
-        } else {
-            Ok(String::from_utf8_lossy(&content).to_string())
-        }
-    }
-
-    pub async fn write_file(&self, session_id: &str, path: &str, content: &str) -> Result<(), String> {
-        let sftp = self.open_sftp(session_id).await?;
-        use tokio::io::AsyncWriteExt;
-        let mut file = sftp.create(path).await
-            .map_err(|e| format!("Failed to create file: {}", e))?;
-        file.write_all(content.as_bytes()).await
-            .map_err(|e| format!("Failed to write file: {}", e))?;
-        file.shutdown().await
-            .map_err(|e| format!("Failed to flush file: {}", e))?;
-        // 不要关闭 SFTP 会话；通过缓存保持连接以便复用
-        Ok(())
-    }
-
-    pub async fn delete_file(&self, session_id: &str, path: &str, is_dir: bool) -> Result<String, String> {
-        let cmd = if is_dir {
-            format!("rm -rfv '{}'", path.replace('\'', "'\\''"))
-        } else {
-            format!("rm -fv '{}'", path.replace('\'', "'\\''"))
-        };
-        let (stdout, stderr, _) = self.exec_with_output(session_id, &cmd, 60).await?;
-        Ok(format!("{}{}", stdout, stderr))
-    }
-
-    /// 批量删除多个文件或目录，只需执行一条命令
-    pub async fn delete_files_batch(
-        &self,
-        session_id: &str,
-        paths: &[String],
-        is_dir: bool,
-    ) -> Result<String, String> {
-        if paths.is_empty() {
-            return Ok(String::new());
-        }
-
-        // 构建 rm 命令：rm -rfv 'file1' 'file2' 'file3' ...
-        let escaped_paths: Vec<String> = paths
-            .iter()
-            .map(|p| format!("'{}'", p.replace('\'', "'\\''")))
-            .collect();
-
-        let cmd = if is_dir {
-            format!("rm -rfv {}", escaped_paths.join(" "))
-        } else {
-            format!("rm -fv {}", escaped_paths.join(" "))
-        };
-
-        let (stdout, stderr, _) = self.exec_with_output(session_id, &cmd, 60).await?;
-        Ok(format!("{}{}", stdout, stderr))
-    }
-
-    pub async fn create_dir(&self, session_id: &str, path: &str) -> Result<(), String> {
-        let sftp = self.open_sftp(session_id).await?;
-        sftp.create_dir(path).await
-            .map_err(|e| format!("Failed to create directory: {}", e))?;
-        // 不要关闭 SFTP 会话；通过缓存保持连接以便复用
-        Ok(())
-    }
-
-    pub async fn rename_file(&self, session_id: &str, old_path: &str, new_path: &str) -> Result<(), String> {
-        let sftp = self.open_sftp(session_id).await?;
-        sftp.rename(old_path, new_path).await
-            .map_err(|e| format!("Failed to rename: {}", e))?;
-        // 不要关闭 SFTP 会话；通过缓存保持连接以便复用
-        Ok(())
-    }
-
-    /// 使用 mv 命令批量重命名多个文件
-    pub async fn rename_files_batch(
-        &self,
-        session_id: &str,
-        renames: &[(String, String)], // (old_path, new_path)
-    ) -> Result<(), String> {
-        if renames.is_empty() {
-            return Ok(());
-        }
-
-        // 对每个重命名操作使用 mv 命令（SFTP rename 不支持批量操作）
-        for (old_path, new_path) in renames {
-            let safe_old = old_path.replace('\'', "'\\''");
-            let safe_new = new_path.replace('\'', "'\\''");
-            let cmd = format!("mv '{}' '{}'", safe_old, safe_new);
-
-            let (_, stderr, exit_code) = self.exec_with_output(session_id, &cmd, 10).await?;
-            if exit_code != 0 {
-                return Err(format!("Rename failed for {}: {}", old_path, stderr));
-            }
-        }
-
-        Ok(())
-    }
-
-    /// 使用 cp/mv 命令批量复制或移动多个文件
-    pub async fn copy_files_batch(
-        &self,
-        session_id: &str,
-        sources: &[String], // 源路径
-        dest_dir: &str,     // 目标目录
-        is_move: bool,      // true = mv，false = cp
-    ) -> Result<String, String> {
-        if sources.is_empty() {
-            return Ok(String::new());
-        }
-
-        let escaped_sources: Vec<String> = sources
-            .iter()
-            .map(|s| format!("'{}'", s.replace('\'', "'\\''")))
-            .collect();
-        let safe_dest = dest_dir.replace('\'', "'\\''");
-
-        let cmd = if is_move {
-            // mv -v file1 file2 ... dir/
-            format!("mv -v {} '{}'", escaped_sources.join(" "), safe_dest)
-        } else {
-            // cp -v file1 file2 ... dir/
-            format!("cp -v {} '{}'", escaped_sources.join(" "), safe_dest)
-        };
-
-        let (stdout, stderr, _) = self.exec_with_output(session_id, &cmd, 60).await?;
-        Ok(format!("{}{}", stdout, stderr))
-    }
-
-    pub async fn copy_file(&self, session_id: &str, src: &str, dst: &str, app_handle: &AppHandle) -> Result<(), String> {
-        let mut channel = self.open_channel(session_id).await?;
-        let safe_src = src.replace('\'', "'\\''");
-        let safe_dst = dst.replace('\'', "'\\''");
-        let cmd = format!("cp -v '{}' '{}' 2>&1", safe_src, safe_dst);
-
-        let _ = app_handle.emit("copy-progress", serde_json::json!({
-            "sessionId": session_id,
-            "line": format!("$ {}", cmd),
-            "status": "copying",
-        }));
-
-        channel
-            .exec(true, cmd)
-            .await
-            .map_err(|e| format!("Exec failed: {}", e))?;
-
-        let mut stderr = String::new();
-        loop {
-            match channel.wait().await {
-                Some(ChannelMsg::Data { data }) => {
-                    let text = String::from_utf8_lossy(&data);
-                    for line in text.lines() {
-                        if !line.trim().is_empty() {
-                            let _ = app_handle.emit("copy-progress", serde_json::json!({
-                                "sessionId": session_id,
-                                "line": line,
-                                "status": "copying",
-                            }));
-                        }
-                    }
-                }
-                Some(ChannelMsg::ExtendedData { data, ext }) => {
-                    if ext == 1 {
-                        let text = String::from_utf8_lossy(&data);
-                        stderr.push_str(&text);
-                        for line in text.lines() {
-                            if !line.trim().is_empty() {
-                                let _ = app_handle.emit("copy-progress", serde_json::json!({
-                                    "sessionId": session_id,
-                                    "line": line,
-                                    "status": "error",
-                                }));
-                            }
-                        }
-                    }
-                }
-                Some(ChannelMsg::ExitStatus { exit_status }) => {
-                    if exit_status != 0 {
-                        let err_msg = format!("cp failed (exit {}): {}", exit_status, stderr.trim());
-                        let _ = app_handle.emit("copy-progress", serde_json::json!({
-                            "sessionId": session_id,
-                            "line": err_msg,
-                            "status": "error",
-                        }));
-                        return Err(err_msg);
-                    }
-                    return Ok(());
-                }
-                Some(ChannelMsg::Eof) => {}
-                None => return Err("Connection lost during copy".to_string()),
-                _ => {}
-            }
-        }
-    }
-
-    pub async fn copy_dir(&self, session_id: &str, src: &str, dst: &str, app_handle: &AppHandle) -> Result<(), String> {
-        let mut channel = self.open_channel(session_id).await?;
-        let safe_src = src.replace('\'', "'\\''");
-        let safe_dst = dst.replace('\'', "'\\''");
-        // 使用 cp -rvT 直接复制目录内容（不复制到已有目录中），并输出详细进度
-        let cmd = format!("cp -rvT '{}' '{}' 2>&1", safe_src, safe_dst);
-
-        let _ = app_handle.emit("copy-progress", serde_json::json!({
-            "sessionId": session_id,
-            "line": format!("$ {}", cmd),
-            "status": "copying",
-        }));
-
-        channel
-            .exec(true, cmd)
-            .await
-            .map_err(|e| format!("Exec failed: {}", e))?;
-
-        let mut stderr = String::new();
-        loop {
-            match channel.wait().await {
-                Some(ChannelMsg::Data { data }) => {
-                    let text = String::from_utf8_lossy(&data);
-                    for line in text.lines() {
-                        if !line.trim().is_empty() {
-                            let _ = app_handle.emit("copy-progress", serde_json::json!({
-                                "sessionId": session_id,
-                                "line": line,
-                                "status": "copying",
-                            }));
-                        }
-                    }
-                }
-                Some(ChannelMsg::ExtendedData { data, ext }) => {
-                    if ext == 1 {
-                        let text = String::from_utf8_lossy(&data);
-                        stderr.push_str(&text);
-                        for line in text.lines() {
-                            if !line.trim().is_empty() {
-                                let _ = app_handle.emit("copy-progress", serde_json::json!({
-                                    "sessionId": session_id,
-                                    "line": line,
-                                    "status": "error",
-                                }));
-                            }
-                        }
-                    }
-                }
-                Some(ChannelMsg::ExitStatus { exit_status }) => {
-                    if exit_status != 0 {
-                        let err_msg = format!("cp -r failed (exit {}): {}", exit_status, stderr.trim());
-                        let _ = app_handle.emit("copy-progress", serde_json::json!({
-                            "sessionId": session_id,
-                            "line": err_msg,
-                            "status": "error",
-                        }));
-                        return Err(err_msg);
-                    }
-                    return Ok(());
-                }
-                Some(ChannelMsg::Eof) => {}
-                None => return Err("Connection lost during copy".to_string()),
-                _ => {}
-            }
-        }
-    }
-
-    pub async fn set_permissions(&self, session_id: &str, path: &str, mode: &str) -> Result<(), String> {
-        let mut channel = self.open_channel(session_id).await?;
-        let cmd = format!("chmod {} '{}'", mode, path.replace('\'', "'\\''"));
-        channel
-            .exec(true, cmd)
-            .await
-            .map_err(|e| format!("Exec failed: {}", e))?;
-
-        let mut stderr = String::new();
-        let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(10);
-        loop {
-            tokio::select! {
-                msg = channel.wait() => {
-                    match msg {
-                        Some(ChannelMsg::ExtendedData { data, ext }) => {
-                            if ext == 1 {
-                                stderr.push_str(&String::from_utf8_lossy(&data));
-                            }
-                        }
-                        Some(ChannelMsg::Data { .. }) | Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => break,
-                        _ => {}
-                    }
-                }
-                _ = tokio::time::sleep_until(deadline) => break,
-            }
-        }
-
-        if stderr.is_empty() {
-            Ok(())
-        } else {
-            Err(format!("chmod error: {}", stderr.trim()))
-        }
-    }
-
-    /// 使用 chmod 命令批量设置多个文件的权限
-    pub async fn set_permissions_batch(
-        &self,
-        session_id: &str,
-        paths: &[String],
-        mode: &str,
-    ) -> Result<(), String> {
-        if paths.is_empty() {
-            return Ok(());
-        }
-
-        let escaped_paths: Vec<String> = paths
-            .iter()
-            .map(|p| format!("'{}'", p.replace('\'', "'\\''")))
-            .collect();
-
-        let cmd = format!("chmod {} {}", mode, escaped_paths.join(" "));
-
-        let (_, stderr, exit_code) = self.exec_with_output(session_id, &cmd, 10).await?;
-        if exit_code != 0 {
-            return Err(format!("chmod error: {}", stderr.trim()));
-        }
-        Ok(())
-    }
-
-    /// 检查目录的磁盘空间、写权限和现有文件
-    pub async fn check_space(&self, session_id: &str, path: &str) -> Result<String, String> {
-        let mut channel = self.open_channel(session_id).await?;
-        let safe = path.replace('\'', "'\\''");
-        // df -B1 获取可用字节数；touch 测试检查写权限
-        // find -printf '%f|%y' 直接输出 filename|type（d=目录，f=文件，l=链接）
-        let cmd = format!(
-            "df -B1 '{}' | tail -1 | awk '{{print $4}}'; echo '---'; touch '{}/.__wtest__' 2>&1 && rm '{}/.__wtest__' && echo 'OK' || echo 'DENIED'; echo '---'; find '{}' -maxdepth 1 -mindepth 1 -printf '%f|%y\n' | grep -v '^\\.|'",
-            safe, safe, safe, safe
-        );
-        channel.exec(true, cmd).await.map_err(|e| format!("Exec failed: {}", e))?;
-
-        let mut output = String::new();
-        let mut stderr = String::new();
-        let mut exit_code: Option<u32> = None;
-        let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(10);
-        loop {
-            tokio::select! {
-                msg = channel.wait() => {
-                    match msg {
-                        Some(ChannelMsg::Data { data }) => {
-                            output.push_str(&String::from_utf8_lossy(&data));
-                        }
-                        Some(ChannelMsg::ExtendedData { data, .. }) => {
-                            stderr.push_str(&String::from_utf8_lossy(&data));
-                        }
-                        Some(ChannelMsg::ExitStatus { exit_status }) => {
-                            exit_code = Some(exit_status);
-                        }
-                        Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) => break,
-                        None => break,
-                        _ => {}
-                    }
-                }
-                _ = tokio::time::sleep_until(deadline) => break,
-            }
-        }
-        Ok(output.trim().to_string())
-    }
-
-    /// 将文件或文件夹压缩为远程服务器上的归档文件
-    pub async fn compress(
-        &self,
-        session_id: &str,
-        paths: &[String],
-        output: &str,
-        format: &str,
-        app_handle: &AppHandle,
-    ) -> Result<(), String> {
-        let mut channel = self.open_channel(session_id).await?;
-
-        if paths.is_empty() {
-            return Err("No paths to compress".to_string());
-        }
-
-        // 获取公共父目录和相对路径
-        let first_path = &paths[0];
-        let parent_dir = std::path::Path::new(first_path)
-            .parent()
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or(".".to_string());
-        
-        // 从完整路径中提取相对文件名
-        let rel_names: Vec<String> = paths
-            .iter()
-            .map(|p| {
-                std::path::Path::new(p)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| p.clone())
-            })
-            .collect();
-
-        let safe_output = output.replace('\'', "'\\' '");
-        let safe_parent = parent_dir.replace('\'', "'\\' '");
-        let safe_names: Vec<String> = rel_names
-            .iter()
-            .map(|n| format!("'{}'", n.replace('\'', "'\\' '")))
-            .collect();
-        let names_str = safe_names.join(" ");
-
-        // 使用 -C 切换到父目录，然后使用相对名称
-        let cmd = match format {
-            "tar.gz" => format!("cd '{}' && tar -czvf '{}' {} 2>&1", safe_parent, safe_output, names_str),
-            "zip" => format!("cd '{}' && zip -r '{}' {} 2>&1", safe_parent, safe_output, names_str),
-            "tar.bz2" => format!("cd '{}' && tar -cjvf '{}' {} 2>&1", safe_parent, safe_output, names_str),
-            _ => return Err(format!("Unsupported format: {}", format)),
-        };
-
-        channel
-            .exec(true, cmd)
-            .await
-            .map_err(|e| format!("Exec failed: {}", e))?;
-
-        let mut stderr = String::new();
-        let deadline =
-            tokio::time::Instant::now() + tokio::time::Duration::from_secs(300);
-        loop {
-            tokio::select! {
-                msg = channel.wait() => {
-                    match msg {
-                        Some(ChannelMsg::Data { data }) => {
-                            let text = String::from_utf8_lossy(&data);
-                            stderr.push_str(&text);
-                            for line in text.lines() {
-                                if !line.trim().is_empty() {
-                                    let _ = app_handle.emit("archive-progress", serde_json::json!({
-                                        "sessionId": session_id,
-                                        "line": line,
-                                        "status": "compressing",
-                                    }));
-                                }
-                            }
-                        }
-                        Some(ChannelMsg::ExtendedData { data, ext }) => {
-                            if ext == 1 {
-                                let text = String::from_utf8_lossy(&data);
-                                stderr.push_str(&text);
-                                for line in text.lines() {
-                                    if !line.trim().is_empty() {
-                                        let _ = app_handle.emit("archive-progress", serde_json::json!({
-                                            "sessionId": session_id,
-                                            "line": line,
-                                            "status": "compressing",
-                                        }));
-                                    }
-                                }
-                            }
-                        }
-                        Some(ChannelMsg::ExitStatus { .. })
-                        | Some(ChannelMsg::Eof)
-                        | Some(ChannelMsg::Close)
-                        | None => break,
-                        _ => {}
-                    }
-                }
-                _ = tokio::time::sleep_until(deadline) => {
-                    return Err("Compress operation timed out".to_string());
-                }
-            }
-        }
-
-        // 发送完成事件
-        let _ = app_handle.emit("archive-progress", serde_json::json!({
-            "sessionId": session_id,
-            "line": "Compression completed.",
-            "status": "done",
-        }));
-
-        Ok(())
-    }
-
-    /// 在远程服务器上解压归档文件
-    pub async fn extract(
-        &self,
-        session_id: &str,
-        archive_path: &str,
-        dest_dir: &str,
-        app_handle: &AppHandle,
-    ) -> Result<(), String> {
-        let mut channel = self.open_channel(session_id).await?;
-
-        let safe_archive = archive_path.replace('\'', "'\\' '");
-        let safe_dest = dest_dir.replace('\'', "'\\' '");
-
-        // 根据扩展名检测格式，并直接解压到目标目录
-        let cmd = if archive_path.ends_with(".tar.gz") || archive_path.ends_with(".tgz") {
-            format!("tar -xzvf '{}' -C '{}' 2>&1", safe_archive, safe_dest)
-        } else if archive_path.ends_with(".tar.bz2") || archive_path.ends_with(".tbz2") {
-            format!("tar -xjvf '{}' -C '{}' 2>&1", safe_archive, safe_dest)
-        } else if archive_path.ends_with(".tar.xz") || archive_path.ends_with(".txz") {
-            format!("tar -xJvf '{}' -C '{}' 2>&1", safe_archive, safe_dest)
-        } else if archive_path.ends_with(".tar") {
-            format!("tar -xvf '{}' -C '{}' 2>&1", safe_archive, safe_dest)
-        } else if archive_path.ends_with(".zip") {
-            format!("unzip -o '{}' -d '{}' 2>&1", safe_archive, safe_dest)
-        } else {
-            return Err(format!("Unsupported archive format: {}", archive_path));
-        };
-
-        // 执行解压命令（tar/unzip 在需要时会通过 -C/-d 创建目标目录）
-        channel
-            .exec(true, cmd)
-            .await
-            .map_err(|e| format!("Exec failed: {}", e))?;
-
-        let mut stderr = String::new();
-        let mut exit_ok = true;
-        let deadline =
-            tokio::time::Instant::now() + tokio::time::Duration::from_secs(300);
-        loop {
-            tokio::select! {
-                msg = channel.wait() => {
-                    match msg {
-                        Some(ChannelMsg::Data { data }) => {
-                            let text = String::from_utf8_lossy(&data);
-                            stderr.push_str(&text);
-                            for line in text.lines() {
-                                if !line.trim().is_empty() {
-                                    let _ = app_handle.emit("archive-progress", serde_json::json!({
-                                        "sessionId": session_id,
-                                        "line": line,
-                                        "status": "extracting",
-                                    }));
-                                }
-                            }
-                        }
-                        Some(ChannelMsg::ExtendedData { data, ext }) => {
-                            if ext == 1 {
-                                let text = String::from_utf8_lossy(&data);
-                                stderr.push_str(&text);
-                                for line in text.lines() {
-                                    if !line.trim().is_empty() {
-                                        let _ = app_handle.emit("archive-progress", serde_json::json!({
-                                            "sessionId": session_id,
-                                            "line": line,
-                                            "status": "extracting",
-                                        }));
-                                    }
-                                }
-                            }
-                        }
-                        Some(ChannelMsg::ExitStatus { exit_status }) => {
-                            exit_ok = exit_status == 0;
-                        }
-                        Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => break,
-                        _ => {}
-                    }
-                }
-                _ = tokio::time::sleep_until(deadline) => {
-                    return Err("Extract operation timed out".to_string());
-                }
-            }
-        }
-
-        // 检查解压是否成功
-        if !exit_ok {
-            return Err(format!("Extraction failed: {}", stderr.trim()));
-        }
-
-        // 记录调试输出（tar -v 输出到 stderr）
-        if !stderr.trim().is_empty() {
-            eprintln!("Extract output: {}", stderr.trim());
-        }
-
-        // 发送完成事件
-        let _ = app_handle.emit("archive-progress", serde_json::json!({
-            "sessionId": session_id,
-            "line": "Extraction completed.",
-            "status": "done",
-        }));
-
-        Ok(())
-    }
-
-    /// 使用 curl 将 URL 中的文件下载到远程路径，并发送进度事件
-    pub async fn download_file(
-        &self,
-        session_id: &str,
-        url: &str,
-        dest: &str,
-        app_handle: &AppHandle,
-    ) -> Result<(), String> {
-        let mut channel = self.open_channel(session_id).await?;
-        let safe_dest = dest.replace('\'', "'\\''");
-        let safe_url = url.replace('\'', "'\\''");
-        // 使用 -f 在 HTTP 错误时失败，使用 -S 即使配合 -s/-# 也显示错误
-        let cmd = format!(
-            "curl -L -f -S -# -o '{}' '{}'",
-            safe_dest, safe_url
-        );
-        channel.exec(true, cmd).await.map_err(|e| format!("Exec failed: {}", e))?;
-
-        let mut stdout_buf = String::new();
-        let mut stderr_buf = String::new();
-        let mut exit_ok = true;
-        let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(3600);
-        loop {
-            tokio::select! {
-                msg = channel.wait() => {
-                    match msg {
-                        Some(ChannelMsg::Data { data }) => {
-                            stdout_buf.push_str(&String::from_utf8_lossy(&data));
-                        }
-                        Some(ChannelMsg::ExtendedData { data, ext }) => {
-                            if ext == 1 {
-                                let chunk = String::from_utf8_lossy(&data);
-                                stderr_buf.push_str(&chunk);
-                                // curl -# 输出类似 ## 45.2% 的进度行
-                                for line in chunk.split('\r') {
-                                    let line = line.trim();
-                                    if let Some(pct) = parse_curl_progress(line) {
-                                        let _ = app_handle.emit("download-progress", serde_json::json!({
-                                            "sessionId": session_id,
-                                            "progress": pct,
-                                            "status": "downloading",
-                                        }));
-                                    }
-                                }
-                            }
-                        }
-                        Some(ChannelMsg::ExitStatus { exit_status }) => {
-                            exit_ok = exit_status == 0;
-                        }
-                        Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => break,
-                        _ => {}
-                    }
-                }
-                _ = tokio::time::sleep_until(deadline) => break,
-            }
-        }
-
-        // 成功时发送 100%
-        if exit_ok {
-            let _ = app_handle.emit("download-progress", serde_json::json!({
-                "sessionId": session_id,
-                "progress": 100,
-                "status": "done",
-            }));
-            Ok(())
-        } else {
-            // 合并 stdout 和 stderr，以便更好地报告错误
-            let full_error = format!("{}{}", stdout_buf.trim(), stderr_buf.trim());
-            let _ = app_handle.emit("download-progress", serde_json::json!({
-                "sessionId": session_id,
-                "progress": 0,
-                "status": "error",
-                "error": full_error,
-            }));
-            Err(format!("Download failed: {}", full_error))
-        }
-    }
-
-    pub async fn upload(
-        &self,
-        session_id: &str,
-        remote_path: &str,
-        data: &[u8],
-        app_handle: &AppHandle,
-    ) -> Result<(), String> {
-        let channel = self.open_channel(session_id).await?;
-
-        // 显式请求 SFTP 子系统
-        channel
-            .request_subsystem(true, "sftp")
-            .await
-            .map_err(|e| format!("SFTP subsystem request failed: {}", e))?;
-
-        // 将通道转换为 SFTP 流
-        let stream = channel.into_stream();
-
-        // 创建 SFTP 会话并使用更长的超时时间
-        let config = russh_sftp::client::Config {
-            max_packet_len: 64 * 1024,
-            max_concurrent_writes: 8,
-            request_timeout_secs: 15,
-        };
-        let sftp = russh_sftp::client::SftpSession::new_with_config(stream, config)
-            .await
-            .map_err(|e| format!("SFTP init failed: {}", e))?;
-        sftp.set_timeout(60);
-
-        let total = data.len();
-        let chunk_size = 32 * 1024; // 32KB chunks
-        let mut sent: usize = 0;
-
-        // 使用 create() 和分块写入来报告进度
-        let mut file = sftp
-            .create(remote_path)
-            .await
-            .map_err(|e| format!("Failed to create file: {}", e))?;
-
-        use tokio::io::AsyncWriteExt;
-        for chunk in data.chunks(chunk_size) {
-            file.write_all(chunk)
-                .await
-                .map_err(|e| format!("Write failed: {}", e))?;
-            sent += chunk.len();
-            let pct = (sent * 100) / total;
-            let _ = app_handle.emit(
-                "upload-progress",
-                serde_json::json!({
-                    "sessionId": session_id,
-                    "progress": pct,
-                    "sent": sent,
-                    "total": total,
-                }),
-            );
-        }
-
-        file.shutdown()
-            .await
-            .map_err(|e| format!("Failed to finalize: {}", e))?;
-        // 不要关闭 SFTP 会话；通过缓存保持连接以便复用
-
-        Ok(())
-    }
-
-    /// 写入指定偏移量处的单个数据块（用于流式上传）
-    /// ponytail：使用缓存的 SFTP 会话，每个数据块无需新建通道或子系统
-    pub async fn upload_chunk(
-        &self,
-        session_id: &str,
-        remote_path: &str,
-        data: &[u8],
-        offset: u64,
-    ) -> Result<(), String> {
-        let sftp = self.open_sftp(session_id).await?;
-
-        use russh_sftp::protocol::OpenFlags;
-        let mut file = if offset == 0 {
-            sftp.create(remote_path).await
-        } else {
-            sftp.open_with_flags(remote_path, OpenFlags::APPEND | OpenFlags::WRITE).await
-        }.map_err(|e| format!("Failed to open file: {}", e))?;
-
-        use tokio::io::AsyncWriteExt;
-        file.write_all(data)
-            .await
-            .map_err(|e| format!("Write failed: {}", e))?;
-        file.shutdown()
-            .await
-            .map_err(|e| format!("Failed to finalize: {}", e))?;
-
-        Ok(())
-    }
-
-    pub async fn disconnect(&self, session_id: &str) -> Result<(), String> {
-        let session = self.sessions.write().unwrap().remove(session_id);
-        if let Some(session) = session {
-            // 使用超时，避免在失效连接上无限挂起
-            let h = session.handle.clone();
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-                let h = h.lock().await;
-                let _ = h.disconnect(russh::Disconnect::ByApplication, "", "en").await;
-            }).await;
-        }
-        Ok(())
-    }
-
-    pub fn get_connect_info(&self, session_id: &str) -> Option<ConnectInfo> {
-        self.sessions.read().unwrap().get(session_id).map(|s| s.connect_info.clone())
     }
 
     pub fn get_session_for_connection(&self, connection_id: &str) -> Option<SshSession> {
@@ -1491,31 +570,29 @@ impl SshManager {
         Ok(())
     }
 
-    pub async fn reconnect(&self, session_id: &str, app_handle: AppHandle) -> Result<(), String> {
-        let info = self.get_connect_info(session_id).ok_or("Session not found")?;
+    pub async fn reconnect(&self, session_id: &str, app_handle: AppHandle<impl tauri::Runtime>) -> Result<RemoteShell, String> {
+        let previous = self.get_session(session_id)?;
         self.cache.clear_session(session_id);
-        // ponytail：使用命令上下文中的 AppHandle；self.app_handle 从未初始化
-        self.disconnect(session_id).await.ok();
-        let result = tokio::time::timeout(std::time::Duration::from_secs(40), self.connect(
-            session_id.to_string(),
-            info.host,
-            info.port,
-            info.username,
-            info.connection_id,
-            info.password,
-            info.key_path,
-            info.host_key,
-            app_handle,
-            info.cols,
-            info.rows,
-        )).await;
-        match result {
-            Ok(r) => r,
-            Err(_) => Err("Reconnect timed out (40s)".to_string()),
+        session_disconnect(&previous).await?;
+        let info = previous.connect_info;
+        let session = tokio::time::timeout(std::time::Duration::from_secs(40), Self::do_connect(
+            session_id.into(), info.host, info.port, info.username, info.connection_id,
+            info.password, info.key_path, Some(info.host_key), app_handle, info.cols, info.rows,
+        )).await.map_err(|_| "Reconnect timed out (40s)")??;
+        let shell = session.shell;
+        {
+            let mut sessions = self.sessions.write().unwrap();
+            if let Some(current) = sessions.get_mut(session_id) {
+                if Arc::ptr_eq(&current.handle, &previous.handle) {
+                    *current = session;
+                    return Ok(shell);
+                }
+            }
         }
+        session_disconnect(&session).await?;
+        Err("Reconnect cancelled".into())
     }
 }
-
 
 pub async fn session_list_dir(session: &SshSession, path: &str) -> Result<String, String> {
     let sftp = session_open_sftp(session).await?;
@@ -1551,7 +628,7 @@ pub async fn session_stat_file(session: &SshSession, path: &str) -> Result<serde
 }
 
 /// 在线编辑允许的最大文件大小，需与前端 FileBrowser 的 MAX_EDITABLE_SIZE 保持一致
-const MAX_EDITABLE_FILE_SIZE: usize = 3 * 1024 * 1024;
+pub const MAX_EDITABLE_FILE_SIZE: usize = 3 * 1024 * 1024;
 
 pub async fn session_read_file(session: &SshSession, path: &str) -> Result<String, String> {
     let sftp = session_open_sftp(session).await?;
@@ -1565,20 +642,66 @@ pub async fn session_read_file(session: &SshSession, path: &str) -> Result<Strin
     if buf.len() > MAX_EDITABLE_FILE_SIZE {
         return Err(format!("File is larger than {} MB and cannot be edited online", MAX_EDITABLE_FILE_SIZE / 1024 / 1024));
     }
-    Ok(String::from_utf8_lossy(&buf).to_string())
+    if buf.contains(&0) {
+        return Err("NOT_UTF8_TEXT".into());
+    }
+    String::from_utf8(buf).map_err(|_| "NOT_UTF8_TEXT".into())
+}
+
+pub fn shell_arg(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+pub async fn session_file_operation(
+    session: &SshSession, session_id: &str, command: String, operation: &str, app: &AppHandle<impl tauri::Runtime>,
+) -> Result<(), String> {
+    let mut channel = session_open_channel(session).await?;
+    channel.exec(true, command).await.map_err(|e| format!("Exec failed: {e}"))?;
+    let download = operation == "downloading";
+    let event = if operation == "copying" { "copy-progress" } else { "archive-progress" };
+    let duration = std::time::Duration::from_secs(if download { 3600 } else { 300 });
+    let mut messages = String::new();
+    let mut decoder = encoding_rs::UTF_8.new_decoder_without_bom_handling();
+    let mut code = None;
+    tokio::time::timeout(duration, async {
+        while let Some(msg) = channel.wait().await {
+            match msg {
+                ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, ext: 1 } => {
+                    let mut text = String::with_capacity(decoder.max_utf8_buffer_length(data.len()).unwrap());
+                    let _ = decoder.decode_to_string(&data, &mut text, false);
+                    messages.push_str(&text);
+                    if messages.len() > 8192 {
+                        let mut start = messages.len() - 4096;
+                        while !messages.is_char_boundary(start) { start += 1; }
+                        messages.drain(..start);
+                    }
+                    if download {
+                        if let Some(progress) = text.rsplit('\r').find_map(parse_curl_progress) {
+                            let _ = app.emit("download-progress", serde_json::json!({
+                                "sessionId": session_id, "progress": progress, "status": operation,
+                            }));
+                        }
+                    } else if !text.trim().is_empty() {
+                        let _ = app.emit(event, serde_json::json!({
+                            "sessionId": session_id, "line": text.trim_end(), "status": operation,
+                        }));
+                    }
+                }
+                ChannelMsg::ExitStatus { exit_status } => code = Some(exit_status),
+                ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+    }).await.map_err(|_| format!("Timed out while {operation}"))?;
+    match code {
+        Some(0) => Ok(()),
+        Some(code) => Err(format!("{operation} failed (exit {code}): {}", messages.trim())),
+        None => Err(format!("Connection closed while {operation}")),
+    }
 }
 
 pub async fn session_delete_file(session: &SshSession, path: &str, is_dir: bool) -> Result<String, String> {
-    if session.shell != RemoteShell::Posix {
-        return session_delete_files_batch(session, &[path.into()], is_dir).await;
-    }
-    let cmd = if is_dir {
-        format!("rm -rfv '{}'", path.replace('\'', "'\\''"))
-    } else {
-        format!("rm -fv '{}'", path.replace('\'', "'\\''"))
-    };
-    let (stdout, stderr, _) = session_exec_with_output(session, &cmd, 60).await?;
-    Ok(format!("{}{}", stdout, stderr))
+    session_delete_files_batch(session, &[path.into()], is_dir).await
 }
 
 pub async fn session_delete_files_batch(session: &SshSession, paths: &[String], is_dir: bool) -> Result<String, String> {
@@ -1597,10 +720,11 @@ pub async fn session_delete_files_batch(session: &SshSession, paths: &[String], 
         };
         return windows::run(session, script, &paths, 120).await;
     }
-    let escaped: Vec<String> = paths.iter().map(|p| format!("'{}'", p.replace('\'', "'\\''"))).collect();
-    let cmd = if is_dir { format!("rm -rfv {}", escaped.join(" ")) } else { format!("rm -fv {}", escaped.join(" ")) };
-    let (stdout, stderr, _) = session_exec_with_output(session, &cmd, 60).await?;
-    Ok(format!("{}{}", stdout, stderr))
+    let args = paths.iter().map(|path| shell_arg(path)).collect::<Vec<_>>().join(" ");
+    let cmd = if is_dir { format!("rm -rfv -- {args}") } else { format!("rm -fv -- {args}") };
+    let (stdout, stderr, code) = session_exec_with_output(session, &cmd, 60).await?;
+    if code != 0 { return Err(format!("Delete failed (exit {code}): {}", stderr.trim())); }
+    Ok(stdout)
 }
 
 pub async fn session_create_dir(session: &SshSession, path: &str) -> Result<(), String> {
@@ -1645,15 +769,12 @@ pub async fn session_copy_files_batch(session: &SshSession, sources: &[String], 
         };
         return windows::run(session, script, &paths, 300).await;
     }
-    let escaped: Vec<String> = sources.iter().map(|s| format!("'{}'", s.replace('\'', "'\\''"))).collect();
-    let safe_dest = dest_dir.replace('\'', "'\\''");
-    let cmd = if is_move {
-        format!("mv -v {} '{}'", escaped.join(" "), safe_dest)
-    } else {
-        format!("cp -v {} '{}'", escaped.join(" "), safe_dest)
-    };
-    let (stdout, stderr, _) = session_exec_with_output(session, &cmd, 60).await?;
-    Ok(format!("{}{}", stdout, stderr))
+    let args = sources.iter().map(|src| shell_arg(src)).collect::<Vec<_>>().join(" ");
+    let action = if is_move { "mv" } else { "cp -R" };
+    let cmd = format!("{action} -- {args} {}", shell_arg(dest_dir));
+    let (stdout, stderr, code) = session_exec_with_output(session, &cmd, 300).await?;
+    if code != 0 { return Err(format!("{action} failed (exit {code}): {}", stderr.trim())); }
+    Ok(stdout)
 }
 
 pub async fn session_copy_file(session: &SshSession, session_id: &str, src: &str, dst: &str, app_handle: &AppHandle) -> Result<(), String> {
@@ -1661,41 +782,8 @@ pub async fn session_copy_file(session: &SshSession, session_id: &str, src: &str
         windows::run(session, "[IO.File]::Copy($args[0], $args[1], $true)", &[windows::drive_path(src)?, windows::drive_path(dst)?], 300).await?;
         return Ok(());
     }
-    let mut channel = session_open_channel(session).await?;
-    let cmd = format!("cp -v '{}' '{}' 2>&1", src.replace('\'', "'\\''"), dst.replace('\'', "'\\''"));
-    let _ = app_handle.emit("copy-progress", serde_json::json!({"sessionId": session_id, "line": format!("$ {}", cmd), "status": "copying"}));
-    channel.exec(true, cmd).await.map_err(|e| format!("Exec failed: {}", e))?;
-    let mut stderr = String::new();
-    loop {
-        match channel.wait().await {
-            Some(ChannelMsg::Data { data }) => {
-                for line in String::from_utf8_lossy(&data).lines() {
-                    if !line.trim().is_empty() {
-                        let _ = app_handle.emit("copy-progress", serde_json::json!({"sessionId": session_id, "line": line, "status": "copying"}));
-                    }
-                }
-            }
-            Some(ChannelMsg::ExtendedData { data, ext }) if ext == 1 => {
-                for line in String::from_utf8_lossy(&data).lines() {
-                    if !line.trim().is_empty() {
-                        stderr.push_str(line);
-                        let _ = app_handle.emit("copy-progress", serde_json::json!({"sessionId": session_id, "line": line, "status": "error"}));
-                    }
-                }
-            }
-            Some(ChannelMsg::ExitStatus { exit_status }) => {
-                if exit_status != 0 {
-                    let err = format!("cp failed (exit {}): {}", exit_status, stderr.trim());
-                    let _ = app_handle.emit("copy-progress", serde_json::json!({"sessionId": session_id, "line": err, "status": "error"}));
-                    return Err(err);
-                }
-                return Ok(());
-            }
-            Some(ChannelMsg::Eof) => {}
-            None => return Err("Connection lost during copy".to_string()),
-            _ => {}
-        }
-    }
+    let cmd = format!("cp -vT -- {} {}", shell_arg(src), shell_arg(dst));
+    session_file_operation(session, session_id, cmd, "copying", app_handle).await
 }
 
 pub async fn session_copy_dir(session: &SshSession, session_id: &str, src: &str, dst: &str, app_handle: &AppHandle) -> Result<(), String> {
@@ -1711,53 +799,21 @@ Get-ChildItem -LiteralPath $src -Force | Copy-Item -Destination $dst -Recurse -F
         windows::run(session, script, &[windows::drive_path(src)?, windows::drive_path(dst)?], 300).await?;
         return Ok(());
     }
-    let mut channel = session_open_channel(session).await?;
-    let cmd = format!("cp -rvT '{}' '{}' 2>&1", src.replace('\'', "'\\''"), dst.replace('\'', "'\\''"));
-    let _ = app_handle.emit("copy-progress", serde_json::json!({"sessionId": session_id, "line": format!("$ {}", cmd), "status": "copying"}));
-    channel.exec(true, cmd).await.map_err(|e| format!("Exec failed: {}", e))?;
-    let mut stderr = String::new();
-    loop {
-        match channel.wait().await {
-            Some(ChannelMsg::Data { data }) => {
-                for line in String::from_utf8_lossy(&data).lines() {
-                    if !line.trim().is_empty() {
-                        let _ = app_handle.emit("copy-progress", serde_json::json!({"sessionId": session_id, "line": line, "status": "copying"}));
-                    }
-                }
-            }
-            Some(ChannelMsg::ExtendedData { data, ext }) if ext == 1 => {
-                for line in String::from_utf8_lossy(&data).lines() {
-                    if !line.trim().is_empty() {
-                        stderr.push_str(line);
-                        let _ = app_handle.emit("copy-progress", serde_json::json!({"sessionId": session_id, "line": line, "status": "error"}));
-                    }
-                }
-            }
-            Some(ChannelMsg::ExitStatus { exit_status }) => {
-                if exit_status != 0 {
-                    let err = format!("cp -r failed (exit {}): {}", exit_status, stderr.trim());
-                    let _ = app_handle.emit("copy-progress", serde_json::json!({"sessionId": session_id, "line": err, "status": "error"}));
-                    return Err(err);
-                }
-                return Ok(());
-            }
-            Some(ChannelMsg::Eof) => {}
-            None => return Err("Connection lost during copy".to_string()),
-            _ => {}
-        }
-    }
+    let cmd = format!("cp -rvT -- {} {}", shell_arg(src), shell_arg(dst));
+    session_file_operation(session, session_id, cmd, "copying", app_handle).await
 }
 
 pub async fn session_set_permissions(session: &SshSession, path: &str, mode: &str) -> Result<(), String> {
-    let cmd = format!("chmod {} '{}'", mode, path.replace('\'', "'\\''"));
-    let (_, stderr, code) = session_exec_with_output(session, &cmd, 10).await?;
-    if code != 0 { Err(format!("chmod error: {}", stderr.trim())) } else { Ok(()) }
+    session_set_permissions_batch(session, &[path.into()], mode).await
 }
 
 pub async fn session_set_permissions_batch(session: &SshSession, paths: &[String], mode: &str) -> Result<(), String> {
     if paths.is_empty() { return Ok(()); }
-    let escaped: Vec<String> = paths.iter().map(|p| format!("'{}'", p.replace('\'', "'\\''"))).collect();
-    let cmd = format!("chmod {} {}", mode, escaped.join(" "));
+    if !(3..=4).contains(&mode.len()) || !mode.bytes().all(|digit| matches!(digit, b'0'..=b'7')) {
+        return Err("Expected an octal permission mode".into());
+    }
+    let args = paths.iter().map(|p| shell_arg(p)).collect::<Vec<_>>().join(" ");
+    let cmd = format!("chmod {mode} -- {args}");
     let (_, stderr, code) = session_exec_with_output(session, &cmd, 10).await?;
     if code != 0 { Err(format!("chmod error: {}", stderr.trim())) } else { Ok(()) }
 }
@@ -1780,26 +836,15 @@ Get-ChildItem -LiteralPath $dir -Force | ForEach-Object {
 }"#;
         return windows::run(session, script, &[windows::drive_path(path)?], 15).await;
     }
-    let mut channel = session_open_channel(session).await?;
-    let safe = path.replace('\'', "'\\''");
+    let dir = shell_arg(path);
     let cmd = format!(
-        "df -B1 '{}' | tail -1 | awk '{{print $4}}'; echo '---'; touch '{}/.__wtest__' 2>&1 && rm '{}/.__wtest__' && echo 'OK' || echo 'DENIED'; echo '---'; find '{}' -maxdepth 1 -mindepth 1 -printf '%f|%y\n' | grep -v '^\\.|'",
-        safe, safe, safe, safe
+        "df -B1 -- {dir} | tail -1 | awk '{{print $4}}'; echo '---'; \
+         if [ -w {dir} ] && [ -x {dir} ]; then echo OK; else echo DENIED; fi; \
+         echo '---'; find {dir} -maxdepth 1 -mindepth 1 -printf '%f|%y\\n'"
     );
-    channel.exec(true, cmd).await.map_err(|e| format!("Exec failed: {}", e))?;
-    let mut output = String::new();
-    let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(10);
-    loop {
-        tokio::select! {
-            msg = channel.wait() => match msg {
-                Some(ChannelMsg::Data { data }) => output.push_str(&String::from_utf8_lossy(&data)),
-                Some(ChannelMsg::ExitStatus { .. }) | Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => break,
-                _ => {}
-            },
-            _ = tokio::time::sleep_until(deadline) => break,
-        }
-    }
-    Ok(output.trim().to_string())
+    let (stdout, stderr, code) = session_exec_with_output(session, &cmd, 15).await?;
+    if code != 0 { return Err(format!("Directory check failed: {}", stderr.trim())); }
+    Ok(stdout)
 }
 
 pub async fn session_read_file_bytes(session: &SshSession, path: &str) -> Result<Vec<u8>, String> {
@@ -1811,66 +856,78 @@ pub async fn session_read_file_bytes(session: &SshSession, path: &str) -> Result
     Ok(content)
 }
 
-/// 将远程文件分块流式传输到本地路径，避免持有管理器锁，并将内存限制在 256KB。
-/// 发送 `save-local-progress` 事件：{ sessionId, uploaded, total }
-/// 支持通过 TransferControl 暂停或停止。
-pub async fn session_stream_file_to_local(session: &SshSession, remote_path: &str, local_path: &str, app_handle: &AppHandle, session_id: &str, ctrl: Arc<TransferControl>) -> Result<(), String> {
-    use tokio::io::AsyncReadExt;
+pub async fn session_stream_file_to_local(
+    session: &SshSession, remote_path: &str, local_path: &std::path::Path,
+    app_handle: &AppHandle<impl tauri::Runtime>, session_id: &str, ctrl: Option<&TransferControl>,
+) -> Result<(), String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let sftp = session_open_sftp(session).await?;
-    let total = sftp.metadata(remote_path).await.map(|m| m.len()).unwrap_or(0);
-    let mut file = sftp.open(remote_path).await.map_err(|e| format!("Failed to open remote file: {}", e))?;
-    let mut out = tokio::fs::File::create(local_path).await.map_err(|e| format!("Failed to create local file: {}", e))?;
-    use tokio::io::AsyncWriteExt;
+    let mut file = sftp.open(remote_path).await.map_err(|e| format!("Failed to open remote file: {e}"))?;
+    let expected = file.metadata().await.ok().and_then(|meta| meta.size);
+    let parent = local_path.parent().ok_or("Invalid local path")?;
+    let (output, temp_path) = tempfile::NamedTempFile::new_in(parent)
+        .map_err(|e| format!("Failed to create temporary file: {e}"))?.into_parts();
+    let mut out = tokio::fs::File::from_std(output);
     let mut buf = vec![0u8; 256 * 1024];
-    let mut sent: u64 = 0;
+    let mut sent = 0u64;
+    let mut last_event = None;
     loop {
-        // ponytail：每个数据块都检查停止或暂停标志
-        if ctrl.stopped.load(Ordering::Relaxed) {
-            drop(out);
-            let _ = tokio::fs::remove_file(local_path).await;
-            return Err("Transfer stopped".to_string());
-        }
-        while ctrl.paused.load(Ordering::Relaxed) {
-            if ctrl.stopped.load(Ordering::Relaxed) {
-                drop(out);
-                let _ = tokio::fs::remove_file(local_path).await;
-                return Err("Transfer stopped".to_string());
+        if let Some(ctrl) = ctrl {
+            while ctrl.paused.load(Ordering::Relaxed) && !ctrl.stopped.load(Ordering::Relaxed) {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            if ctrl.stopped.load(Ordering::Relaxed) {
+                return Err("Transfer stopped".into());
+            }
         }
-        let n = file.read(&mut buf).await.map_err(|e| format!("Read failed: {}", e))?;
+        let n = file.read(&mut buf).await.map_err(|e| format!("Read failed: {e}"))?;
         if n == 0 { break; }
-        out.write_all(&buf[..n]).await.map_err(|e| format!("Write failed: {}", e))?;
+        out.write_all(&buf[..n]).await.map_err(|e| format!("Write failed: {e}"))?;
         sent += n as u64;
-        let _ = app_handle.emit("save-local-progress", serde_json::json!({
-            "sessionId": session_id, "uploaded": sent, "total": total
-        }));
+        if ctrl.is_some() && (last_event.is_none_or(|t: std::time::Instant| t.elapsed().as_millis() >= 100) || expected == Some(sent)) {
+            last_event = Some(std::time::Instant::now());
+            let _ = app_handle.emit("save-local-progress", serde_json::json!({
+                "sessionId": session_id, "uploaded": sent, "total": expected.unwrap_or(0)
+            }));
+        }
     }
-    out.flush().await.map_err(|e| format!("Flush failed: {}", e))?;
+    if expected.is_some_and(|size| size != sent) {
+        return Err("Remote file size changed during download".into());
+    }
+    out.flush().await.map_err(|e| format!("Flush failed: {e}"))?;
+    out.sync_all().await.map_err(|e| format!("Sync failed: {e}"))?;
+    drop(out);
+    if ctrl.is_some_and(|c| c.stopped.load(Ordering::Relaxed)) {
+        return Err("Transfer stopped".into());
+    }
+    temp_path.persist(local_path).map_err(|e| format!("Failed to save file: {e}"))?;
     Ok(())
 }
 
 pub async fn session_download_to_local(session: &SshSession, remote_path: &str, file_name: &str, app_handle: &AppHandle, session_id: &str) -> Result<String, String> {
-    let temp_dir = std::env::temp_dir().join("ohmypanel-preview");
-    std::fs::create_dir_all(&temp_dir).map_err(|e| format!("Failed to create temp dir: {}", e))?;
-    let local_path = temp_dir.join(file_name);
-    let local_str = local_path.to_string_lossy().to_string();
-    // ponytail：图片预览不需要暂停或停止，传入无操作控制对象
-    let ctrl = Arc::new(TransferControl { paused: AtomicBool::new(false), stopped: AtomicBool::new(false) });
-    session_stream_file_to_local(session, remote_path, &local_str, app_handle, session_id, ctrl).await?;
-    let _ = open::that(&local_path);
-    Ok(local_str)
+    let extension = file_name.rsplit_once('.').ok_or("Missing image extension")?.1.to_ascii_lowercase();
+    if !matches!(extension.as_str(), "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "svg" | "ico" | "tiff" | "tif") {
+        return Err("Unsupported image format".into());
+    }
+    let dir = session.preview_dir.get_or_try_init(|| async {
+        tempfile::Builder::new().prefix("ohmypanel-preview-").tempdir()
+    }).await.map_err(|e| format!("Failed to create preview directory: {e}"))?;
+    let local_path = dir.path().join(format!("{}.{}", uuid::Uuid::new_v4(), extension));
+    session_stream_file_to_local(session, remote_path, &local_path, app_handle, session_id, None).await?;
+    open::that(&local_path).map_err(|e| format!("Failed to open image: {e}"))?;
+    Ok(local_path.to_string_lossy().into_owned())
 }
 
 // ===== Free functions for session-level operations (no manager lock required) =====
 
 pub async fn session_open_channel(session: &SshSession) -> Result<russh::Channel<client::Msg>, String> {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    session.channel_open_tx
-        .send(ChannelOpen { reply: tx })
-        .await
-        .map_err(|_| "Background task unavailable".to_string())?;
-    rx.await.map_err(|_| "Failed to open channel".to_string())
+    if session.retired.load(Ordering::Relaxed) || session.input_tx.is_closed() {
+        return Err("SSH session disconnected".into());
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        session.handle.lock().await.channel_open_session().await
+    }).await.map_err(|_| "Opening SSH channel timed out")?
+        .map_err(|e| format!("Failed to open SSH channel: {e}"))
 }
 
 pub async fn session_exec_with_output(
@@ -1971,6 +1028,10 @@ pub async fn session_write_file_bytes(session: &SshSession, path: &str, content:
 }
 
 pub async fn session_disconnect(session: &SshSession) -> Result<(), String> {
+    if session.retired.swap(true, Ordering::Relaxed) { return Ok(()); }
+    if let Some(ctrl) = session.save_ctrl.lock().unwrap().upgrade() {
+        ctrl.stopped.store(true, Ordering::Relaxed);
+    }
     let h = session.handle.clone();
     let _ = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         let h = h.lock().await;
@@ -1978,6 +1039,10 @@ pub async fn session_disconnect(session: &SshSession) -> Result<(), String> {
     }).await;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../tests/ssh/regression.rs"]
+mod regression;
 
 #[cfg(test)]
 mod tests {

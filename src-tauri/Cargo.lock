@@ -3258,6 +3258,7 @@ version = "1.0.25"
 dependencies = [
  "base64 0.22.1",
  "dirs 5.0.1",
+ "encoding_rs",
  "fern",
  "keyring",
  "log",
@@ -3268,12 +3269,14 @@ dependencies = [
  "russh-sftp",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-process",
  "tauri-plugin-shell",
  "tauri-plugin-updater",
+ "tempfile",
  "tokio",
  "uuid",
 ]

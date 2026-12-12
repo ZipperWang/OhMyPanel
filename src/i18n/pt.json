@@ -569,6 +569,7 @@
     "removedFromFavorites": "Marcador removido: {{path}}",
     "binaryOrLarge": "Arquivo binário ou grande — use o terminal\nOu clique com o botão direito \"Salvar no computador local\" para baixar e abrir",
     "editorLanguage": "Linguagem",
+    "changedOnServer": "“{{name}}” mudou no servidor. Sobrescrever a versão mais recente com suas alterações? Cancele para continuar editando.",
     "editorSessionChanged": "A sessão SSH mudou. Copie suas alterações e reabra o arquivo remoto para salvá-las.",
     "plainText": "Texto simples",
     "csvPreview": {

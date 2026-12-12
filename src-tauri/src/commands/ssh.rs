@@ -1,9 +1,9 @@
 use std::sync::Arc;
-use tauri::Emitter;
+use sha2::{Digest, Sha256};
 use tokio::sync::Mutex as AsyncMutex;
 use crate::db::HostKeyStore;
 use crate::config::ConfigManager;
-use crate::ssh::{self, SshManager};
+use crate::ssh::{self, shell_arg, SshManager};
 use crate::server;
 use crate::tunnel::TunnelManager;
 use crate::DbPool;
@@ -86,7 +86,7 @@ pub async fn ssh_connect(
     )
     .await?;
     let mgr = ssh_mgr.lock().await;
-    mgr.insert_session(session_id.clone(), session, app);
+    mgr.insert_session(session_id.clone(), session);
     drop(mgr);
     Ok(session_id)
 }
@@ -225,27 +225,16 @@ pub async fn ssh_disconnect(
     tunnel_mgr: tauri::State<'_, Arc<AsyncMutex<TunnelManager>>>,
     session_id: &str,
 ) -> Result<(), String> {
-    // ponytail：获取锁设置超时；如果其他操作持锁 3 秒，则在本地强制断开
-    match tokio::time::timeout(std::time::Duration::from_secs(3), ssh_mgr.lock()).await {
-        Ok(mgr) => {
-            mgr.cache.clear_session(session_id);
-            let session = mgr.get_session(session_id).ok();
-            drop(mgr);
-            if let Some(ref s) = session {
-                ssh::session_disconnect(s).await.ok();
-            }
-            let mgr = ssh_mgr.lock().await;
-            mgr.remove_session(session_id);
-            drop(mgr);
-            // 关闭此会话的所有隧道
-            tunnel_mgr.lock().await.close_session_tunnels(session_id).await;
-            Ok(())
-        }
-        Err(_) => {
-            eprintln!("ssh_disconnect: lock timeout, forcing session removal for {}", session_id);
-            Ok(())
-        }
+    let session = {
+        let mgr = ssh_mgr.lock().await;
+        mgr.cache.clear_session(session_id);
+        mgr.remove_session(session_id)
+    };
+    if let Some(session) = session {
+        ssh::session_disconnect(&session).await?;
     }
+    tunnel_mgr.lock().await.close_session_tunnels(session_id).await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -272,15 +261,53 @@ pub async fn ssh_stat_file(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>
 }
 
 #[tauri::command]
-pub async fn ssh_read_file(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, session_id: &str, path: &str) -> Result<String, String> {
-    let mgr = ssh_mgr.lock().await; let session = mgr.get_session(session_id)?; drop(mgr);
-    ssh::session_read_file(&session, path).await
+pub async fn ssh_read_file(
+    ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, session_id: &str, path: &str,
+) -> Result<(String, String), String> {
+    let session = ssh_mgr.lock().await.get_session(session_id)?;
+    let content = ssh::session_read_file(&session, path).await?;
+    let revision = format!("{:x}", Sha256::digest(content.as_bytes()));
+    Ok((content, revision))
 }
 
 #[tauri::command]
-pub async fn ssh_write_file(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, session_id: &str, path: &str, content: &str) -> Result<(), String> {
-    let mgr = ssh_mgr.lock().await; let session = mgr.get_session(session_id)?; drop(mgr);
-    ssh::session_write_file(&session, path, content).await
+pub async fn ssh_write_file(
+    ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, session_id: &str, path: &str,
+    content: &str, expected_revision: Option<&str>,
+) -> Result<String, String> {
+    use russh_sftp::protocol::{FileAttributes, OpenFlags};
+    use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+    if content.len() > ssh::MAX_EDITABLE_FILE_SIZE {
+        return Err("Content exceeds the 3 MB editing limit".into());
+    }
+    let session = ssh_mgr.lock().await.get_session(session_id)?;
+    let sftp = ssh::session_open_sftp(&session).await?;
+    let flags = if expected_revision.is_some() {
+        OpenFlags::READ | OpenFlags::WRITE
+    } else {
+        OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE
+    };
+    let mut file = sftp.open_with_flags(path, flags).await.map_err(|e| format!("Failed to open file: {e}"))?;
+    let mut original = Vec::new();
+    if let Some(expected) = expected_revision {
+        (&mut file).take(ssh::MAX_EDITABLE_FILE_SIZE as u64 + 1).read_to_end(&mut original)
+            .await.map_err(|e| format!("Failed to check remote file: {e}"))?;
+        if original.len() > ssh::MAX_EDITABLE_FILE_SIZE || original.contains(&0) || std::str::from_utf8(&original).is_err() {
+            return Err("NOT_UTF8_TEXT".into());
+        }
+        let current = format!("{:x}", Sha256::digest(&original));
+        if current != expected { return Err(format!("FILE_CHANGED:{current}")); }
+        file.rewind().await.map_err(|e| e.to_string())?;
+    }
+    file.write_all(content.as_bytes()).await.map_err(|e| format!("Write failed: {e}"))?;
+    file.flush().await.map_err(|e| format!("Flush failed: {e}"))?;
+    if original.len() > content.len() {
+        let mut attrs = FileAttributes::empty();
+        attrs.size = Some(content.len() as u64);
+        file.set_metadata(attrs).await.map_err(|e| format!("Resize failed: {e}"))?;
+    }
+    file.shutdown().await.map_err(|e| format!("Failed to finalize file: {e}"))?;
+    Ok(format!("{:x}", Sha256::digest(content.as_bytes())))
 }
 
 #[tauri::command]
@@ -350,12 +377,6 @@ pub async fn ssh_check_space(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager
 }
 
 #[tauri::command]
-pub async fn ssh_upload(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, app: tauri::AppHandle, session_id: &str, remote_path: &str, data: Vec<u8>) -> Result<(), String> {
-    let mgr = ssh_mgr.lock().await;
-    mgr.upload(session_id, remote_path, &data, &app).await
-}
-
-#[tauri::command]
 pub async fn ssh_upload_chunk(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, session_id: &str, remote_path: &str, data: Vec<u8>, offset: u64) -> Result<(), String> {
     // ponytail：在 I/O 前释放 SshManager 锁；使用缓存的 SFTP 会话
     let session = { let mgr = ssh_mgr.lock().await; mgr.get_session(session_id)? };
@@ -377,39 +398,9 @@ pub async fn ssh_upload_chunk(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManage
 
 #[tauri::command]
 pub async fn ssh_sftp_reset(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, session_id: &str) -> Result<(), String> {
-    let mgr = ssh_mgr.lock().await;
-    mgr.sftp_reset(session_id);
+    let session = ssh_mgr.lock().await.get_session(session_id)?;
+    *session.sftp_cache.lock().await = None;
     Ok(())
-}
-
-#[tauri::command]
-pub async fn ssh_upload_files_batch(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, app: tauri::AppHandle, session_id: &str, files: Vec<(String, Vec<u8>)>) -> Result<u32, String> {
-    // ponytail：在锁内获取会话，然后为所有 I/O 操作释放锁
-    let session = { let mgr = ssh_mgr.lock().await; mgr.get_session(session_id)? };
-    let sftp = ssh::session_open_sftp(&session).await?;
-    let semaphore = Arc::new(tokio::sync::Semaphore::new(3));
-    let mut handles = vec![];
-    for (remote_path, data) in files {
-        let sftp = sftp.clone(); let sem = semaphore.clone(); let app = app.clone(); let sid = session_id.to_string();
-        handles.push(tokio::spawn(async move {
-            let _permit = sem.acquire().await.unwrap();
-            use tokio::io::AsyncWriteExt;
-            let mut file = sftp.create(&remote_path).await.map_err(|e| format!("Failed to create {}: {}", remote_path, e))?;
-            file.write_all(&data).await.map_err(|e| format!("Write failed for {}: {}", remote_path, e))?;
-            file.shutdown().await.map_err(|e| format!("Finalize failed for {}: {}", remote_path, e))?;
-            let _ = app.emit("upload-file-done", serde_json::json!({"sessionId": sid, "remotePath": remote_path}));
-            Ok::<(), String>(())
-        }));
-    }
-    let mut success = 0u32;
-    for h in handles {
-        match h.await {
-            Ok(Ok(())) => success += 1,
-            Ok(Err(e)) => { let _ = app.emit("upload-file-error", serde_json::json!({"error": e})); }
-            Err(e) => { let _ = app.emit("upload-file-error", serde_json::json!({"error": e.to_string()})); }
-        }
-    }
-    Ok(success)
 }
 
 #[tauri::command]
@@ -438,18 +429,32 @@ pub async fn ssh_exec(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, se
 
 #[tauri::command]
 pub async fn ssh_download_file(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, app: tauri::AppHandle, session_id: &str, url: &str, dest: &str) -> Result<(), String> {
-    let mgr = ssh_mgr.lock().await;
-    let session = mgr.get_session(session_id)?;
+    let session = ssh_mgr.lock().await.get_session(session_id)?;
     if session.shell != ssh::RemoteShell::Posix {
-        drop(mgr);
         let script = r#"
 param([Uri]$url, $dest)
 if ($url.Scheme -notin 'http','https') { throw 'Expected an HTTP or HTTPS URL' }
-Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $dest"#;
+$tmp = [IO.Path]::Combine([IO.Path]::GetDirectoryName($dest), [IO.Path]::GetRandomFileName())
+try {
+    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $tmp
+    if ([IO.File]::Exists($dest)) { [IO.File]::Replace($tmp, $dest, $null) }
+    else { [IO.File]::Move($tmp, $dest) }
+} finally {
+    [IO.File]::Delete($tmp)
+}"#;
         crate::windows::run(&session, script, &[url.into(), crate::windows::drive_path(dest)?], 300).await?;
         return Ok(());
     }
-    mgr.download_file(session_id, url, dest, &app).await
+    let target = tauri::Url::parse(url).map_err(|_| "Invalid URL")?;
+    if !matches!(target.scheme(), "http" | "https") { return Err("Expected an HTTP or HTTPS URL".into()); }
+    let parent = dest.rsplit_once('/').ok_or("Invalid download path")?.0;
+    let cmd = format!(
+        r#"tmp=$(mktemp -- {}) || exit 1
+trap 'rm -f -- "$tmp"' EXIT
+curl --proto '=http,https' -fLS# -o "$tmp" -- {} && mv -fT -- "$tmp" {}"#,
+        shell_arg(&format!("{parent}/.ohmypanel-XXXXXXXX")), shell_arg(url), shell_arg(dest),
+    );
+    ssh::session_file_operation(&session, session_id, cmd, "downloading", &app).await
 }
 
 #[tauri::command]
@@ -468,51 +473,39 @@ pub async fn ssh_save_as_local(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManag
         Some(p) => p,
         None => return Err("Save cancelled".to_string()),
     };
-    let local_str = local_path.to_string();
-    // ponytail：获取会话后释放锁；传输期间不持有全局互斥锁
-    let mgr = ssh_mgr.lock().await; let session = mgr.get_session(session_id)?; drop(mgr);
-    // 创建用于支持暂停或停止的传输控制
-    let ctrl = Arc::new(ssh::TransferControl { paused: std::sync::atomic::AtomicBool::new(false), stopped: std::sync::atomic::AtomicBool::new(false) });
-    { let mgr = ssh_mgr.lock().await; *mgr.transfer_ctrl.lock().unwrap() = Some(ctrl.clone()); }
-    let result = ssh::session_stream_file_to_local(&session, remote_path, &local_str, &app, session_id, ctrl).await;
-    { let mgr = ssh_mgr.lock().await; *mgr.transfer_ctrl.lock().unwrap() = None; }
-    result?;
-    Ok(local_str)
-}
-
-#[tauri::command]
-pub async fn ssh_save_pause(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>) -> Result<(), String> {
-    let mgr = ssh_mgr.lock().await;
-    if let Some(ctrl) = mgr.transfer_ctrl.lock().unwrap().as_ref() {
-        ctrl.paused.store(true, std::sync::atomic::Ordering::Relaxed);
+    let local_path = local_path.into_path().map_err(|e| e.to_string())?;
+    let session = ssh_mgr.lock().await.get_session(session_id)?;
+    let ctrl = Arc::new(ssh::TransferControl::default());
+    {
+        let mut active = session.save_ctrl.lock().unwrap();
+        if active.upgrade().is_some() { return Err("A download is already active".into()); }
+        *active = Arc::downgrade(&ctrl);
     }
-    Ok(())
+    ssh::session_stream_file_to_local(&session, remote_path, &local_path, &app, session_id, Some(&ctrl)).await?;
+    Ok(local_path.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
-pub async fn ssh_save_resume(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>) -> Result<(), String> {
-    let mgr = ssh_mgr.lock().await;
-    if let Some(ctrl) = mgr.transfer_ctrl.lock().unwrap().as_ref() {
-        ctrl.paused.store(false, std::sync::atomic::Ordering::Relaxed);
-    }
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn ssh_save_stop(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>) -> Result<(), String> {
-    let mgr = ssh_mgr.lock().await;
-    if let Some(ctrl) = mgr.transfer_ctrl.lock().unwrap().as_ref() {
-        ctrl.stopped.store(true, std::sync::atomic::Ordering::Relaxed);
+pub async fn ssh_save_control(
+    ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, session_id: &str, action: &str,
+) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    let session = ssh_mgr.lock().await.get_session(session_id)?;
+    if let Some(ctrl) = session.save_ctrl.lock().unwrap().upgrade() {
+        match action {
+            "pause" => ctrl.paused.store(true, Ordering::Relaxed),
+            "resume" => ctrl.paused.store(false, Ordering::Relaxed),
+            "stop" => ctrl.stopped.store(true, Ordering::Relaxed),
+            _ => return Err("Invalid transfer action".into()),
+        }
     }
     Ok(())
 }
 
 #[tauri::command]
 pub async fn ssh_compress(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, app: tauri::AppHandle, session_id: &str, paths: Vec<String>, output: &str, format: &str) -> Result<(), String> {
-    let mgr = ssh_mgr.lock().await;
-    let session = mgr.get_session(session_id)?;
+    let session = ssh_mgr.lock().await.get_session(session_id)?;
     if session.shell != ssh::RemoteShell::Posix {
-        drop(mgr);
         if paths.is_empty() { return Err("No paths to compress".into()); }
         let mut args = vec![crate::windows::drive_path(output)?];
         for path in paths { args.push(crate::windows::drive_path(&path)?); }
@@ -528,15 +521,32 @@ if ($LASTEXITCODE) { throw "tar exited with code $LASTEXITCODE" }"#;
         crate::windows::run(&session, script, &args, 300).await?;
         return Ok(());
     }
-    mgr.compress(session_id, &paths, output, format, &app).await
+    let (parent, _) = paths.first().and_then(|path| path.rsplit_once('/')).ok_or("No archive sources")?;
+    let mut names = Vec::with_capacity(paths.len());
+    for path in &paths {
+        let (dir, name) = path.rsplit_once('/').ok_or("Invalid archive source")?;
+        if dir != parent || name.is_empty() || matches!(name, "." | "..") || path == output {
+            return Err("Invalid archive source".into());
+        }
+        names.push(shell_arg(name));
+    }
+    let tool = match format {
+        "zip" => "zip -r",
+        "tar.gz" => "tar -czvf",
+        "tar.bz2" => "tar -cjvf",
+        "tar.xz" => "tar -cJvf",
+        "tar" => "tar -cvf",
+        _ => return Err(format!("Unsupported archive format: {format}")),
+    };
+    let dir = if parent.is_empty() { "/" } else { parent };
+    let cmd = format!("cd {} && {tool} {} -- {}", shell_arg(dir), shell_arg(output), names.join(" "));
+    ssh::session_file_operation(&session, session_id, cmd, "compressing", &app).await
 }
 
 #[tauri::command]
 pub async fn ssh_extract(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, app: tauri::AppHandle, session_id: &str, archive_path: &str, dest_dir: &str) -> Result<(), String> {
-    let mgr = ssh_mgr.lock().await;
-    let session = mgr.get_session(session_id)?;
+    let session = ssh_mgr.lock().await.get_session(session_id)?;
     if session.shell != ssh::RemoteShell::Posix {
-        drop(mgr);
         let script = r#"
 param($archive, $dest)
 [void][IO.Directory]::CreateDirectory($dest)
@@ -545,7 +555,14 @@ if ($LASTEXITCODE) { throw "tar exited with code $LASTEXITCODE" }"#;
         crate::windows::run(&session, script, &[crate::windows::drive_path(archive_path)?, crate::windows::drive_path(dest_dir)?], 300).await?;
         return Ok(());
     }
-    mgr.extract(session_id, archive_path, dest_dir, &app).await
+    let dest = shell_arg(dest_dir);
+    let archive = shell_arg(archive_path);
+    let cmd = if archive_path.to_ascii_lowercase().ends_with(".zip") {
+        format!("mkdir -p -- {dest} && unzip -o {archive} -d {dest}")
+    } else {
+        format!("mkdir -p -- {dest} && tar -xvf {archive} -C {dest}")
+    };
+    ssh::session_file_operation(&session, session_id, cmd, "extracting", &app).await
 }
 
 #[tauri::command]
@@ -554,11 +571,9 @@ pub async fn ssh_reconnect(
     tunnel_mgr: tauri::State<'_, Arc<AsyncMutex<TunnelManager>>>,
     app: tauri::AppHandle,
     session_id: &str,
-) -> Result<(), String> {
-    // 关闭此会话的所有隧道（旧连接即将被丢弃）
+) -> Result<ssh::RemoteShell, String> {
     tunnel_mgr.lock().await.close_session_tunnels(session_id).await;
-    // ponytail：重连会修改 sessions 映射，因此断开或连接时需要短暂获取 mgr 锁
-    let mgr = ssh_mgr.lock().await;
+    let mgr = ssh_mgr.lock().await.clone();
     mgr.reconnect(session_id, app).await
 }
 

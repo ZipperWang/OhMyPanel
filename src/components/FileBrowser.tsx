@@ -74,6 +74,7 @@ interface EditorState {
   path: string
   name: string
   initialContent: string
+  revision: string
   language: LanguageId
   dirty: boolean
   saving: boolean
@@ -248,6 +249,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
   const [missingToolModal, setMissingToolModal] = useState<'zip' | 'unzip' | null>(null)
   const [saveProgress, setSaveProgress] = useState<{ fileName: string; uploaded: number; total: number; speed: number; active: boolean; paused: boolean } | null>(null)
   const [showSaveStopConfirm, setShowSaveStopConfirm] = useState(false)
+  const savingLocalRef = useRef(false)
   const [saveStopInput, setSaveStopInput] = useState('')
   const [dropActive, setDropActive] = useState(false)
   const dragItemRef = useRef<FileEntry | null>(null)
@@ -542,69 +544,60 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     }
   }, [sessionId, currentPath, files, showToast, nameKey])
 
-  // 监听下载进度事件
   useEffect(() => {
-    const unlisten = listen<{ progress: number; status: string; error?: string }>('download-progress', (e) => {
-      setDownloadProgress({ progress: e.payload.progress, status: e.payload.status })
-      if (e.payload.status === 'done') {
-        showToast(t('files.downloadComplete'), 'success')
-        setTimeout(() => {
-          setDownloadProgress(null)
-          setDownloadDialog(null)
-          refreshVisibleDirectory(currentPath)
-        }, 800)
-      } else if (e.payload.status === 'error') {
-        showToast(t('files.downloadFailed', { error: e.payload.error || 'unknown' }), 'error')
-        setTimeout(() => setDownloadProgress(null), 2000)
-      }
+    const unlisten = listen<{ sessionId: string; progress: number; status: string }>('download-progress', ({ payload }) => {
+      if (payload.sessionId !== sessionId || payload.status !== 'downloading') return
+      setDownloadProgress(prev => prev && { progress: payload.progress, status: payload.status })
     })
     return () => { unlisten.then(f => f()) }
-  }, [currentPath, refreshVisibleDirectory, showToast]) // eslint-disable-line
+  }, [sessionId])
 
   // 监听归档进度事件
   useEffect(() => {
     const unlisten = listen<{ sessionId: string; line: string; status: string }>('archive-progress', (e) => {
+      if (e.payload.sessionId !== sessionId) return
       setArchiveProgress(prev => {
         if (!prev) return prev
         const isDone = e.payload.status === 'done'
         return {
           ...prev,
-          logs: [...prev.logs, e.payload.line],
+          logs: [...prev.logs.slice(-499), e.payload.line],
           done: isDone || prev.done,
         }
       })
     })
     return () => { unlisten.then(f => f()) }
-  }, [])
+  }, [sessionId])
 
   // 监听复制进度事件
   useEffect(() => {
     const unlisten = listen<{ sessionId: string; line: string; status: string }>('copy-progress', (e) => {
+      if (e.payload.sessionId !== sessionId) return
       setCopyProgress(prev => {
         if (!prev) return prev
         return {
           ...prev,
-          logs: [...prev.logs, e.payload.line],
+          logs: [...prev.logs.slice(-499), e.payload.line],
           done: e.payload.status === 'error' || prev.done,
         }
       })
     })
     return () => { unlisten.then(f => f()) }
-  }, [])
+  }, [sessionId])
 
   // 自动将归档日志滚动到底部
   useEffect(() => {
     if (archiveLogRef.current) {
       archiveLogRef.current.scrollTop = archiveLogRef.current.scrollHeight
     }
-  }, [archiveProgress?.logs.length])
+  }, [archiveProgress?.logs])
 
   // 自动将复制日志滚动到底部
   useEffect(() => {
     if (copyLogRef.current) {
       copyLogRef.current.scrollTop = copyLogRef.current.scrollHeight
     }
-  }, [copyProgress?.logs.length])
+  }, [copyProgress?.logs])
 
   // 自动将操作日志滚动到底部
   useEffect(() => {
@@ -1146,7 +1139,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     const id = ++editorRequestRef.current
     setEditor(null)
     try {
-      const content = await invoke<string>('ssh_read_file', { sessionId, path: filePath })
+      const [content, revision] = await invoke<[string, string]>('ssh_read_file', { sessionId, path: filePath })
       if (id !== editorRequestRef.current) return
       const extension = getFileExtension(entry.name)
       const preferredDelimiter = extension === 'csv' ? ',' : extension === 'tsv' ? '\t' : null
@@ -1156,6 +1149,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
         path: filePath,
         name: entry.name,
         initialContent: content,
+        revision,
         language: detectLanguage(filePath, content),
         dirty: false,
         saving: false,
@@ -1168,8 +1162,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
       })
     } catch (e) {
       if (id !== editorRequestRef.current) return
-      console.error('read_file error:', e)
-      showToast(t('files.readFailed', { error: e }), 'error')
+      showToast(String(e) === 'NOT_UTF8_TEXT' ? t('files.binaryOrLarge') : t('files.readFailed', { error: e }), 'error')
     }
   }
 
@@ -1193,7 +1186,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     setEditor(null)
   }
 
-  const handleSaveFile = async () => {
+  const handleSaveFile = async (expectedRevision?: string) => {
     const editorHandle = codeEditorRef.current
     if (!editor?.dirty || !sessionId || editor.sessionId !== sessionId || !editorHandle ||
         editor.saving || savingEditorIdRef.current === editor.id) return
@@ -1202,11 +1195,20 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     savingEditorIdRef.current = id
     setEditor(prev => prev && { ...prev, saving: true })
     try {
-      await invoke('ssh_write_file', { sessionId, path, content })
+      const revision = await invoke<string>('ssh_write_file', { sessionId, path, content, expectedRevision: expectedRevision ?? editor.revision })
       if (codeEditorRef.current === editorHandle) editorHandle.markSaved(content)
+      setEditor(prev => prev?.id === id ? { ...prev, revision } : prev)
       showToast(t('files.savedFile', { name }), 'success')
+      void refreshVisibleDirectory(currentPath)
     } catch (e) {
-      showToast(t('files.saveFailedMsg', { error: e }), 'error')
+      const changed = /^FILE_CHANGED:([0-9a-f]{64})$/.exec(String(e))
+      if (changed && codeEditorRef.current === editorHandle) {
+        showConfirm(t('files.changedOnServer', { name }), () => {
+          if (codeEditorRef.current === editorHandle) void handleSaveFile(changed[1])
+        })
+      } else {
+        showToast(String(e) === 'NOT_UTF8_TEXT' ? t('files.binaryOrLarge') : t('files.saveFailedMsg', { error: e }), 'error')
+      }
     } finally {
       if (savingEditorIdRef.current === id) savingEditorIdRef.current = null
       setEditor(prev => prev?.id === id ? { ...prev, saving: false } : prev)
@@ -1260,7 +1262,8 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
         setSelectedFiles(new Set())
         refreshVisibleDirectory(currentPath)
       } catch (e) {
-        showToast(`Delete failed: ${e}`, 'error')
+        showToast(String(e), 'error')
+        void refreshVisibleDirectory(currentPath)
       }
     })
   }
@@ -1270,7 +1273,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
       if (!name) return
       const filePath = currentPath === '/' ? `/${name}` : `${currentPath}/${name}`
       try {
-        await invoke('ssh_write_file', { sessionId, path: filePath, content: '' })
+        await invoke('ssh_write_file', { sessionId, path: filePath, content: '', expectedRevision: null })
         showToast(t('files.createdFile', { name }), 'success')
         refreshVisibleDirectory(currentPath)
       } catch (e) {
@@ -1363,18 +1366,13 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     if (canBatch) {
       // 使用批量 API 提高性能
       try {
-        const output = await invoke<string>('ssh_copy_files_batch', {
+        await invoke('ssh_copy_files_batch', {
           sessionId,
           sources: clipboard.paths,
           destDir: currentPath,
-          isMove: clipboard.mode === 'cut'
+          isMove: clipboard.mode === 'cut',
         })
-        
-        // 解析输出以统计成功或失败数量
-        const lines = output.trim().split('\n').filter(l => l.trim())
-        success = lines.length
-        fail = 0
-        
+        success = clipboard.paths.length
         if (isCopy) {
           setCopyProgress(prev => prev ? { ...prev, done: true } : prev)
         }
@@ -1383,10 +1381,10 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
         refreshVisibleDirectory(currentPath)
         return
       } catch (e) {
-        // 出错时回退到逐个操作
-        console.error('Batch copy failed, falling back to individual:', e)
-        showToast(`Batch operation failed: ${e}`, 'error')
-        // 继续执行下方的逐个处理逻辑
+        setCopyProgress(prev => prev && { ...prev, done: true, logs: [...prev.logs, String(e)] })
+        showToast(String(e), 'error')
+        void refreshVisibleDirectory(currentPath)
+        return
       }
     }
 
@@ -1562,32 +1560,53 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     }
   }
 
+  useEffect(() => {
+    if (!saveProgress || saveProgress.active) return
+    const timer = setTimeout(() => setSaveProgress(null), 3000)
+    return () => clearTimeout(timer)
+  }, [saveProgress])
+
   const handleSaveAs = async (entry: FileEntry) => {
-    if (!sessionId || entry.isDir) return
+    if (!sessionId || entry.isDir || savingLocalRef.current) return
+    savingLocalRef.current = true
+    setSaveProgress(null)
     const filePath = resolvePath(entry)
     showToast(t('files.preparingDownload', { name: entry.name }), 'info')
     const t0 = Date.now()
-    const unlisten = await listen<{ uploaded: number; total: number }>('save-local-progress', (e) => {
-      const elapsed = (Date.now() - t0) / 1000
-      const speed = elapsed > 0 ? e.payload.uploaded / elapsed : 0
-      setSaveProgress(prev => ({ fileName: entry.name, uploaded: e.payload.uploaded, total: e.payload.total, speed, active: true, paused: prev?.paused ?? false }))
-    })
+    let unlisten: (() => void) | undefined
     try {
+      unlisten = await listen<{ sessionId: string; uploaded: number; total: number }>('save-local-progress', ({ payload }) => {
+        if (payload.sessionId !== sessionId || !savingLocalRef.current) return
+        const elapsed = (Date.now() - t0) / 1000
+        const speed = elapsed > 0 ? payload.uploaded / elapsed : 0
+        setSaveProgress(prev => ({ fileName: entry.name, uploaded: payload.uploaded, total: payload.total, speed, active: true, paused: prev?.paused ?? false }))
+      })
       const localPath = await invoke<string>('ssh_save_as_local', {
         sessionId,
         remotePath: filePath,
         fileName: entry.name,
       })
-      setSaveProgress(prev => prev ? { ...prev, active: false } : null)
+      setSaveProgress(prev => prev && { ...prev, active: false })
       showToast(t('files.savedTo', { path: localPath }), 'success')
-      setTimeout(() => setSaveProgress(null), 3000)
     } catch (e) {
       setSaveProgress(null)
-      if (String(e) !== 'Save cancelled') {
+      if (String(e) !== 'Save cancelled' && String(e) !== 'Transfer stopped') {
         showToast(t('files.saveFailed', { error: e }), 'error')
       }
     } finally {
-      unlisten()
+      unlisten?.()
+      savingLocalRef.current = false
+      setShowSaveStopConfirm(false)
+    }
+  }
+
+  const controlSave = async (action: 'pause' | 'resume' | 'stop') => {
+    try {
+      await invoke('ssh_save_control', { sessionId, action })
+      if (action === 'stop') setShowSaveStopConfirm(false)
+      else setSaveProgress(prev => prev && { ...prev, paused: action === 'pause' })
+    } catch (e) {
+      showToast(t('files.saveFailed', { error: e }), 'error')
     }
   }
 
@@ -2677,9 +2696,9 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
           {saveProgress.active && (
             <div className="upload-panel-actions">
               {!saveProgress.paused ? (
-                <button className="upload-btn" onClick={async () => { await invoke('ssh_save_pause'); setSaveProgress(prev => prev ? { ...prev, paused: true } : null) }}>{t('upload.pause')}</button>
+                <button className="upload-btn" onClick={() => controlSave('pause')}>{t('upload.pause')}</button>
               ) : (
-                <button className="upload-btn" onClick={async () => { await invoke('ssh_save_resume'); setSaveProgress(prev => prev ? { ...prev, paused: false } : null) }}>{t('upload.resume')}</button>
+                <button className="upload-btn" onClick={() => controlSave('resume')}>{t('upload.resume')}</button>
               )}
               <button className="upload-btn" onClick={() => { setShowSaveStopConfirm(true); setSaveStopInput('') }}>{t('upload.stop')}</button>
             </div>
@@ -2700,14 +2719,14 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
               className="fb-dialog-input"
               value={saveStopInput}
               onChange={e => setSaveStopInput(e.target.value)}
-              onKeyDown={async (e) => { if (e.key === 'Enter' && saveStopInput.trim().toLowerCase() === 'stop') { await invoke('ssh_save_stop'); setSaveProgress(null); setShowSaveStopConfirm(false) } }}
+              onKeyDown={e => { if (e.key === 'Enter' && saveStopInput.trim().toLowerCase() === 'stop') void controlSave('stop') }}
               placeholder={t('upload.confirmStopPlaceholder')}
               autoFocus
               style={{ width: '100%', padding: '8px 12px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)', fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
             />
             <div className="fb-dialog-actions">
               <button className="fb-dialog-btn" onClick={() => setShowSaveStopConfirm(false)}>{t('common.cancel')}</button>
-              <button className="fb-dialog-btn danger" disabled={saveStopInput.trim().toLowerCase() !== 'stop'} onClick={async () => { await invoke('ssh_save_stop'); setSaveProgress(null); setShowSaveStopConfirm(false) }} style={{ opacity: saveStopInput.trim().toLowerCase() === 'stop' ? 1 : 0.4 }}>
+              <button className="fb-dialog-btn danger" disabled={saveStopInput.trim().toLowerCase() !== 'stop'} onClick={() => controlSave('stop')} style={{ opacity: saveStopInput.trim().toLowerCase() === 'stop' ? 1 : 0.4 }}>
                 {t('upload.stop')}
               </button>
             </div>
@@ -2803,7 +2822,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
                 {!editor.minimized && (editor.delimited?.view !== 'table' || editor.dirty) && (
                   <button
                     className="fb-editor-btn save"
-                    onClick={handleSaveFile}
+                    onClick={() => void handleSaveFile()}
                     disabled={editorSessionChanged || editor.saving || !editor.dirty}
                   >
                     {editor.saving ? t('common.saving') : t('common.save')}

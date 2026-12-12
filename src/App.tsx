@@ -742,8 +742,7 @@ function App() {
       reconnectAttemptRef.current.set(session.tabId, attempt)
       setReconnectingSessions(prev => new Map(prev).set(session.tabId, { name: session.name, attempt }))
       try {
-        await invoke('ssh_reconnect', { sessionId: sid })
-        const shell = await invoke<RemoteShell>('ssh_get_shell', { sessionId: sid })
+        const shell = await invoke<RemoteShell>('ssh_reconnect', { sessionId: sid })
         if (!reconnectingActiveRef.current.get(session.tabId) || reconnectGenerationRef.current.get(session.tabId) !== generation) {
           manualDisconnectSessionsRef.current.add(sid)
           await invoke('ssh_disconnect', { sessionId: sid }).catch(() => {})

@@ -569,6 +569,7 @@
     "removedFromFavorites": "Lesezeichen entfernt: {{path}}",
     "binaryOrLarge": "Binärdatei oder große Datei — bitte Terminal verwenden\nOder Rechtsklick \"Auf lokalen Computer speichern\" zum Herunterladen und Öffnen",
     "editorLanguage": "Sprache",
+    "changedOnServer": "„{{name}}“ wurde auf dem Server geändert. Die neue Version mit Ihren Änderungen überschreiben? Abbrechen behält Ihre Eingabe bei.",
     "editorSessionChanged": "Die SSH-Sitzung hat sich geändert. Kopieren Sie Ihre Änderungen und öffnen Sie die Remote-Datei erneut, um sie zu speichern.",
     "plainText": "Nur Text",
     "csvPreview": {

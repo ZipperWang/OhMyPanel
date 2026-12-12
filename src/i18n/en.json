@@ -569,6 +569,7 @@
     "removedFromFavorites": "Bookmark removed: {{path}}",
     "binaryOrLarge": "Binary or large file — use terminal\nOr right-click \"Save to local computer\" to download and open",
     "editorLanguage": "Language",
+    "changedOnServer": "“{{name}}” changed on the server. Overwrite the newer version with your edits? Cancel to keep editing.",
     "editorSessionChanged": "The SSH session changed. Copy your edits, then reopen the remote file to save them.",
     "plainText": "Plain Text",
     "csvPreview": {
