@@ -8,6 +8,7 @@ import DelimitedPreview from './editor/DelimitedPreview'
 import type { Delimiter } from './editor/delimitedText'
 import { detectLanguage, LANGUAGES, type LanguageId } from './editor/languages'
 import Icon from './icons'
+import type { UploadFile } from './UploadPanel'
 import type { RemoteShell } from './navigation'
 import './FileBrowserNavigation.css'
 
@@ -33,7 +34,8 @@ interface FileBrowserProps {
   connUsername?: string
   jumpToPath?: string | null
   onCdHere?: (path: string) => void
-  onStartUpload?: (files: { file: File; fileName: string; remotePath: string }[]) => void
+  onPendingChange?: (busy: boolean) => void
+  onStartUpload?: (files: UploadFile[]) => void
   onNavigateToSoftware?: () => void
 }
 
@@ -204,7 +206,7 @@ const RefreshIcon = () => (
   </svg>
 )
 
-export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrowser({ sessionId, shell = 'posix', connHost, connUsername, jumpToPath, onCdHere, onStartUpload, onNavigateToSoftware }, ref) {
+export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrowser({ sessionId, shell = 'posix', connHost, connUsername, jumpToPath, onCdHere, onPendingChange, onStartUpload, onNavigateToSoftware }, ref) {
   const { t } = useTranslation()
   const isWindows = shell !== 'posix'
   const nameKey = useCallback((name: string) => isWindows ? name.toLowerCase() : name, [isWindows])
@@ -220,6 +222,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
   const [directoryHistory, setDirectoryHistory] = useState<DirectoryHistory>({ paths: [], index: -1 })
   const [recentFolders, setRecentFolders] = useState<string[]>([])
   const recentFoldersRef = useRef<string[]>([])
+  const pathKey = connHost ? "fb_path_" + JSON.stringify([connHost, connUsername ?? ""]) : null
   const recentFoldersKey = connHost ? `ohmypanel.fileBrowser.recent:${JSON.stringify([connHost, connUsername ?? ''])}` : null
   const directoryScope = sessionId === null ? null : JSON.stringify([sessionId, recentFoldersKey])
   const [uploadMenuOpen, setUploadMenuOpen] = useState(false)
@@ -235,6 +238,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
   const [operationLog, setOperationLog] = useState<{ lines: string[] } | null>(null)
   const [fileInfo, setFileInfo] = useState<FileInfo | null>(null)
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialog | null>(null)
+  const applyAllRef = useRef<HTMLInputElement>(null)
   const [conflictDialog, setConflictDialog] = useState<ConflictDialog | null>(null)
   const [promptDialog, setPromptDialog] = useState<{ title: string; value: string; onSubmit: (v: string) => void } | null>(null)
   const [permissionDialog, setPermissionDialog] = useState<{ paths: string[]; names: string[]; currentPerms: string; mode: string } | null>(null)
@@ -248,6 +252,11 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
   const [compressFormat, setCompressFormat] = useState<'zip' | 'tar.gz' | 'tar.bz2'>('zip')
   const [missingToolModal, setMissingToolModal] = useState<'zip' | 'unzip' | null>(null)
   const [saveProgress, setSaveProgress] = useState<{ fileName: string; uploaded: number; total: number; speed: number; active: boolean; paused: boolean } | null>(null)
+  const pendingWork = !!(editor?.dirty || editor?.saving || saveProgress?.active || downloadProgress)
+  useLayoutEffect(() => {
+    onPendingChange?.(pendingWork)
+    return () => onPendingChange?.(false)
+  }, [onPendingChange, pendingWork])
   const [showSaveStopConfirm, setShowSaveStopConfirm] = useState(false)
   const savingLocalRef = useRef(false)
   const [saveStopInput, setSaveStopInput] = useState('')
@@ -403,14 +412,16 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
 
     const request = ++directoryRequestRef.current
     directoryPendingRef.current = true
-    setSearchQuery('')
-    setSelectedFiles(new Set())
-    setLastClickedFile(null)
-    setContextMenu(null)
-    setBgContextMenu(null)
+    if (!backgroundRefresh) {
+      setSearchQuery('')
+      setSelectedFiles(new Set())
+      setLastClickedFile(null)
+      setContextMenu(null)
+      setBgContextMenu(null)
+    }
 
     let cachedJson: string | null = null
-    if (!forceRefresh) {
+    if (!forceRefresh && !backgroundRefresh) {
       try {
         const result = await invoke<[string, number] | null>('fb_cache_get', { sessionId, path: resolvedPath })
         if (request !== directoryRequestRef.current) return
@@ -427,7 +438,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     }
     if (request !== directoryRequestRef.current) return
 
-    setLoading(!cachedJson)
+    setLoading(!cachedJson && !backgroundRefresh)
     try {
       const json = await invoke<string>('ssh_list_dir', { sessionId, path: resolvedPath })
       if (request !== directoryRequestRef.current) return
@@ -438,9 +449,13 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
       })
       const timestamp = Date.now()
       committedDirectoryRef.current = { path: resolvedPath, entries, timestamp }
+      if (backgroundRefresh) {
+        const visible = new Set(entries.map(entry => entry.name))
+        setSelectedFiles(prev => new Set([...prev].filter(name => visible.has(name))))
+      }
       setFiles(entries)
       setCurrentPath(resolvedPath)
-      setPathInputValue(resolvedPath)
+      if (!backgroundRefresh) setPathInputValue(resolvedPath)
       setCacheTime(timestamp)
       setDirectoryHistory(previous => {
         if (historyIndex !== undefined && previous.paths[historyIndex] === resolvedPath) {
@@ -465,7 +480,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
       } else {
         invoke('fb_cache_touch', { sessionId, path: resolvedPath }).catch(() => {})
       }
-      if (connHost) invoke('ui_state_set', { key: `fb_path_${connHost}`, value: resolvedPath }).catch(() => {})
+      if (pathKey && !backgroundRefresh) invoke('ui_state_set', { key: pathKey, value: resolvedPath }).catch(() => {})
     } catch (e) {
       if (request !== directoryRequestRef.current) return
       const restored = committedDirectoryRef.current
@@ -483,7 +498,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
       }
     }
     return true
-  }, [sessionId, directoryScope, currentPath, connHost, recentFoldersKey, showToast, t, isWindows])
+  }, [sessionId, directoryScope, currentPath, pathKey, recentFoldersKey, showToast, t, isWindows])
 
   const refreshVisibleDirectory = useCallback((path: string) => navigateTo(path, { backgroundRefresh: true }), [navigateTo])
 
@@ -495,18 +510,18 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
   }), [navigateTo, refreshVisibleDirectory, currentPath])
 
   // 获取当前目录中的唯一文件名
-  const getUniqueName = useCallback((name: string) => {
-    const existing = new Set(files.map(f => nameKey(f.name)))
-    if (!existing.has(nameKey(name))) return name
+  const getUniqueName = useCallback((name: string, reserved: Set<string>) => {
     const dotIdx = name.lastIndexOf('.')
     const base = dotIdx > 0 ? name.substring(0, dotIdx) : name
     const ext = dotIdx > 0 ? name.substring(dotIdx) : ''
-    for (let i = 1; i < 1000; i++) {
-      const candidate = `${base} (copy ${i})${ext}`
-      if (!existing.has(nameKey(candidate))) return candidate
+    for (let i = 1; ; i++) {
+      const candidate = base + ' (copy ' + i + ')' + ext
+      if (!reserved.has(nameKey(candidate))) {
+        reserved.add(nameKey(candidate))
+        return candidate
+      }
     }
-    return `${base}_copy${ext}`
-  }, [files, nameKey])
+  }, [nameKey])
 
   // 粘贴或下载前检查磁盘空间和写权限
   const checkDirReady = useCallback(async (): Promise<{ ok: boolean; existingFiles: Map<string, 'file' | 'dir'> }> => {
@@ -646,90 +661,72 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
   }, [])
 
   // 处理从本地电脑拖入或通过文件选择器选中的文件
-  const handleUploadFiles = useCallback(async (items: FileList) => {
-    if (!sessionId) return
-    if (!items || items.length === 0) return
-
+  const prepareUpload = async (entries: { file: File; relPath: string }[], folders: string[] = []) => {
+    if (!sessionId || (!entries.length && !folders.length)) return
     const { ok, existingFiles } = await checkDirReady()
-    if (!ok) return
-
-    // 收集冲突名称（远程已存在的文件）
-    const conflictNames: string[] = []
-    for (let i = 0; i < items.length; i++) {
-      if (existingFiles.has(nameKey(items[i].name))) {
-        conflictNames.push(items[i].name)
+    if (!ok || activeDirectoryScopeRef.current !== directoryScope) return
+    const roots = new Map<string, string>()
+    const paths = [...folders, ...entries.map(entry => entry.relPath)]
+    for (const path of paths) {
+      const parts = path.split('/')
+      if (parts.some(part => !part || part === '.' || part === '..' || part.includes('\0') || (isWindows && /[\\:*?"<>|]/.test(part)))) {
+        showToast(t('files.createFailed', { error: path }), 'error')
+        return
+      }
+      roots.set(parts[0], parts[0])
+    }
+    const reserved = new Set([...existingFiles.keys(), ...Array.from(roots.keys(), nameKey)])
+    const conflicts = [...roots.keys()].filter(name => existingFiles.has(nameKey(name)))
+    const replace = new Set<string>()
+    let globalAction: 'replace' | 'rename' | 'skip' | undefined
+    for (const [index, name] of conflicts.entries()) {
+      let action = globalAction
+      if (!action) {
+        const result = await showConflict({ name, isDir: existingFiles.get(nameKey(name)) === 'dir' }, conflicts.length - index - 1)
+        if (activeDirectoryScopeRef.current !== directoryScope) return
+        action = result.action
+        if (result.applyToAll) globalAction = action
+      }
+      if (action === 'skip') roots.delete(name)
+      else if (action === 'rename') roots.set(name, getUniqueName(name, reserved))
+      else replace.add(name)
+    }
+    const base = currentPath === '/' ? '' : currentPath
+    const directories = new Set<string>()
+    const items: UploadFile[] = []
+    for (const [index, path] of paths.entries()) {
+      const parts = path.split('/')
+      const root = parts[0]
+      const name = roots.get(root)
+      if (!name) continue
+      parts[0] = name
+      const isFolder = index < folders.length
+      for (let i = 1; i < parts.length + Number(isFolder); i++) {
+        directories.add(base + '/' + parts.slice(0, i).join('/'))
+      }
+      if (!isFolder) {
+        const fileName = parts.join('/')
+        items.push({
+          file: entries[index - folders.length].file,
+          fileName, remotePath: base + '/' + fileName, overwrite: replace.has(root),
+        })
       }
     }
-
-    // 处理冲突：名称 -> 'replace' | 'rename' | 'skip'
-    const resolutions = new Map<string, 'replace' | 'rename' | 'skip'>()
-    if (conflictNames.length > 0) {
-      let globalAction: 'replace' | 'rename' | 'skip' | null = null
-      for (let i = 0; i < conflictNames.length; i++) {
-        const name = conflictNames[i]
-        if (globalAction) {
-          // 应用用户选择的全局操作
-          resolutions.set(name, globalAction)
-        } else {
-          const fileType = existingFiles.get(nameKey(name))
-          const isDir = fileType === 'dir'
-          const remaining = conflictNames.length - i - 1
-          const result = await showConflict({ name, isDir }, remaining)
-          resolutions.set(name, result.action)
-          if (result.applyToAll) {
-            globalAction = result.action
-          }
-        }
+    const ordered = [...directories].sort((a, b) => a.length - b.length)
+    try {
+      for (let i = 0; i < ordered.length; i += 32) {
+        if (activeDirectoryScopeRef.current !== directoryScope) return
+        await invoke('ssh_create_dirs_batch', { sessionId, paths: ordered.slice(i, i + 32) })
       }
+    } catch (error) {
+      showToast(t('files.createFolderFailed', { error }), 'error')
+      void refreshVisibleDirectory(currentPath)
+      return
     }
-
-    // 按冲突处理结果上传每个文件
-    const uploadFiles: { file: File; fileName: string; remotePath: string }[] = []
-    for (let i = 0; i < items.length; i++) {
-      const file = items[i]
-      let fileName = file.name
-      const resolution = resolutions.get(fileName)
-      if (resolution === 'skip') continue
-      if (resolution === 'rename') {
-        fileName = getUniqueName(fileName)
-      }
-      const remotePath = currentPath === '/' ? `/${fileName}` : `${currentPath}/${fileName}`
-      uploadFiles.push({ file, fileName, remotePath })
-    }
-
-    if (uploadFiles.length === 0) return
-    onStartUpload?.(uploadFiles)
-    refreshVisibleDirectory(currentPath)
-  }, [sessionId, currentPath, checkDirReady, getUniqueName, refreshVisibleDirectory, showToast, showConflict, onStartUpload])
-
-  // ponytail：共享文件夹上传逻辑，创建目录并按相对路径上传文件
-  const uploadFolderFiles = useCallback(async (files: { file: File; relPath: string }[], extraDirs: string[] = []) => {
-    // 在服务器上创建目录结构
-    const dirsToCreate = new Set<string>(extraDirs.map(d => currentPath === '/' ? '/' + d : currentPath + '/' + d))
-    for (const f of files) {
-      const parts = f.relPath.split('/')
-      for (let j = 1; j < parts.length; j++) {
-        const dirPath = currentPath === '/'
-          ? '/' + parts.slice(0, j).join('/')
-          : currentPath + '/' + parts.slice(0, j).join('/')
-        dirsToCreate.add(dirPath)
-      }
-    }
-    const sortedDirs = [...dirsToCreate].sort((a, b) => a.split('/').length - b.split('/').length)
-    // ponytail：使用一条 mkdir -p 命令，替代逐个调用 ssh_create_dir
-    if (sortedDirs.length > 0) {
-      try { await invoke('ssh_create_dirs_batch', { sessionId, paths: sortedDirs }) } catch (_) { /* 目录可能已部分存在 */ }
-    }
-    const uploadList: { file: File; fileName: string; remotePath: string }[] = []
-    for (const f of files) {
-      const remotePath = currentPath === '/' ? `/${f.relPath}` : `${currentPath}/${f.relPath}`
-      uploadList.push({ file: f.file, fileName: f.relPath, remotePath })
-    }
-    if (uploadList.length > 0) {
-      onStartUpload?.(uploadList)
-    }
-    refreshVisibleDirectory(currentPath)
-  }, [sessionId, currentPath, refreshVisibleDirectory, onStartUpload])
+    if (activeDirectoryScopeRef.current !== directoryScope) return
+    if (items.length) onStartUpload?.(items)
+    else if (ordered.length) void refreshVisibleDirectory(currentPath)
+  }
 
   // ponytail：递归遍历拖放得到的 FileSystemDirectoryEntry
   const readEntries = (reader: FileSystemDirectoryReader): Promise<FileSystemEntry[]> =>
@@ -762,52 +759,26 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     folderInputRef.current?.click()
   }, [])
 
-  const handleFolderInputChange = useCallback(async () => {
+  const handleFolderInputChange = async () => {
     const input = folderInputRef.current
     if (!input?.files?.length) return
-    const fileList = input.files
-    const files: { file: File; relPath: string }[] = []
-    const dirsSet = new Set<string>()
-    for (let i = 0; i < fileList.length; i++) {
-      const f = fileList[i]
-      const relPath = f.webkitRelativePath
-      if (!relPath) continue
-      files.push({ file: f, relPath })
-      // 收集中间目录路径
-      const parts = relPath.split('/')
-      for (let j = 1; j < parts.length; j++) {
-        dirsSet.add(parts.slice(0, j).join('/'))
-      }
-    }
-    input.value = '' // 重置，以便重新选择同一文件夹
-    if (files.length > 0 || dirsSet.size > 0) {
-      await uploadFolderFiles(files, [...dirsSet])
-    }
-  }, [uploadFolderFiles])
+    const entries = Array.from(input.files, file => ({ file, relPath: file.webkitRelativePath || file.name }))
+    input.value = ''
+    await prepareUpload(entries)
+  }
 
-  // ponytail：用于文件上传的原生 <input multiple>，使用延迟 File 对象，不预加载到内存
   const handleUploadFilesBtn = useCallback(() => {
     filesInputRef.current?.click()
   }, [])
 
-  const handleFilesInputChange = useCallback(async () => {
+  const handleFilesInputChange = async () => {
     const input = filesInputRef.current
     if (!input?.files?.length) return
-    const fileList = input.files
-    const uploadFiles: { file: File; fileName: string; remotePath: string }[] = []
-    for (let i = 0; i < fileList.length; i++) {
-      const f = fileList[i]
-      const remotePath = currentPath === '/' ? `/${f.name}` : `${currentPath}/${f.name}`
-      uploadFiles.push({ file: f, fileName: f.name, remotePath })
-    }
+    const entries = Array.from(input.files, file => ({ file, relPath: file.name }))
     input.value = ''
-    if (uploadFiles.length > 0) {
-      onStartUpload?.(uploadFiles)
-      refreshVisibleDirectory(currentPath)
-    }
-  }, [currentPath, refreshVisibleDirectory, onStartUpload])
+    await prepareUpload(entries)
+  }
 
-  // 点击外部时关闭上传菜单
   useEffect(() => {
     if (!uploadMenuOpen) return
     const handleClick = () => setUploadMenuOpen(false)
@@ -816,46 +787,32 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
   }, [uploadMenuOpen])
 
   // 处理从本地电脑拖入的文件或目录
-  const handleDropFiles = useCallback(async (e: React.DragEvent) => {
+  const handleDropFiles = async (e: React.DragEvent) => {
     e.preventDefault()
     e.stopPropagation()
     setDropActive(false)
-    // 通过 Web API 检查目录条目
-    const dirEntries: FileSystemEntry[] = []
-    const fileItems: DataTransferItem[] = []
-    for (let i = 0; i < e.dataTransfer.items.length; i++) {
-      const item = e.dataTransfer.items[i]
+    const entries: { file: File; relPath: string }[] = []
+    const folders: FileSystemEntry[] = []
+    const dirs: string[] = []
+    for (const item of Array.from(e.dataTransfer.items)) {
       const entry = item.webkitGetAsEntry?.()
-      if (entry?.isDirectory) {
-        dirEntries.push(entry)
-      } else {
-        fileItems.push(item)
+      if (entry?.isDirectory) folders.push(entry)
+      else {
+        const file = item.getAsFile()
+        if (file) entries.push({ file, relPath: file.name })
       }
     }
-    // 上传普通文件
-    if (fileItems.length > 0) {
-      const files = new DataTransfer()
-      for (const item of fileItems) {
-        const f = item.getAsFile()
-        if (f) files.items.add(f)
+    try {
+      for (const folder of folders) {
+        const result = await walkDragEntries(folder)
+        entries.push(...result.files)
+        dirs.push(...result.dirs)
       }
-      if (files.files.length > 0) await handleUploadFiles(files.files)
+      await prepareUpload(entries, dirs)
+    } catch (error) {
+      showToast(t('files.readFailed', { error }), 'error')
     }
-    // 使用 Web API 遍历和共享上传逻辑上传目录
-    if (dirEntries.length > 0) {
-      // ponytail：合并所有文件夹条目，然后调用一次 uploadFolderFiles
-      const allFiles: { file: File; relPath: string }[] = []
-      const allDirs: string[] = []
-      for (const entry of dirEntries) {
-        const { files, dirs } = await walkDragEntries(entry)
-        allFiles.push(...files)
-        allDirs.push(...dirs)
-      }
-      if (allFiles.length > 0 || allDirs.length > 0) {
-        await uploadFolderFiles(allFiles, allDirs)
-      }
-    }
-  }, [handleUploadFiles, uploadFolderFiles])
+  }
 
   // 使用计数器跟踪 drag-enter/leave，避免经过子元素时闪烁
   const dragCounterRef = useRef(0)
@@ -900,7 +857,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
       initializedRef.current = true
       const request = directoryRequestRef.current
       ;(async () => {
-        const saved = connHost ? await invoke<string>('ui_state_get', { key: `fb_path_${connHost}` }).catch(() => '') : ''
+        const saved = pathKey ? await invoke<string>('ui_state_get', { key: pathKey }).catch(() => '') : ''
         if (request !== directoryRequestRef.current) return
         if (saved) {
           const ok = await navigateTo(saved, { forceRefresh: true, reportError: false })
@@ -1179,6 +1136,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
   }
 
   const closeEditor = () => {
+    if (editor?.saving) return
     if (editor?.dirty) {
       showConfirm(t('files.unsavedChanges'), () => setEditor(null))
       return
@@ -1324,6 +1282,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     if (!ok) return
 
     // 处理粘贴冲突
+    const reserved = new Set([...existingFiles.keys(), ...clipboard.names.map(nameKey)])
     const pasteConflicts: string[] = []
     for (let i = 0; i < clipboard.names.length; i++) {
       if (existingFiles.has(nameKey(clipboard.names[i]))) {
@@ -1397,7 +1356,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
           return { status: 'skipped' as const }
         }
         if (resolution === 'rename') {
-          name = getUniqueName(name)
+          name = getUniqueName(name, reserved)
         }
         const dstPath = currentPath === '/' ? `/${name}` : `${currentPath}/${name}`
         if (srcPath === dstPath && clipboard.mode === 'cut') {
@@ -1465,7 +1424,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
   }
 
   const handleDownload = async () => {
-    if (!downloadDialog?.url || !sessionId) return
+    if (!downloadDialog?.url || !sessionId || downloadProgress) return
     const url = downloadDialog.url.trim()
     if (!url) return
 
@@ -1491,7 +1450,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
         return
       }
       if (result.action === 'rename') {
-        fileName = getUniqueName(fileName)
+        fileName = getUniqueName(fileName, new Set(existingFiles.keys()))
       }
       // 'replace' uses the original fileName
     }
@@ -2448,7 +2407,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
             <div className="fb-conflict-question">{t('files.whatToDo')}</div>
             {conflictDialog.remaining > 0 && (
               <label className="fb-conflict-apply-all">
-                <input type="checkbox" id="conflict-apply-all" />
+                <input type="checkbox" ref={applyAllRef} />
                 <span>{t('files.applyToAll', { count: conflictDialog.remaining + 1 })}</span>
               </label>
             )}
@@ -2456,7 +2415,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
               <button
                 className="fb-dialog-btn fb-conflict-replace"
                 onClick={() => {
-                  const applyAll = (document.getElementById('conflict-apply-all') as HTMLInputElement)?.checked ?? false
+                  const applyAll = applyAllRef.current?.checked ?? false
                   conflictDialog.resolve({ action: 'replace', applyToAll: applyAll })
                   setConflictDialog(null)
                 }}
@@ -2466,7 +2425,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
               <button
                 className="fb-dialog-btn primary"
                 onClick={() => {
-                  const applyAll = (document.getElementById('conflict-apply-all') as HTMLInputElement)?.checked ?? false
+                  const applyAll = applyAllRef.current?.checked ?? false
                   conflictDialog.resolve({ action: 'rename', applyToAll: applyAll })
                   setConflictDialog(null)
                 }}
@@ -2476,7 +2435,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
               <button
                 className="fb-dialog-btn"
                 onClick={() => {
-                  const applyAll = (document.getElementById('conflict-apply-all') as HTMLInputElement)?.checked ?? false
+                  const applyAll = applyAllRef.current?.checked ?? false
                   conflictDialog.resolve({ action: 'skip', applyToAll: applyAll })
                   setConflictDialog(null)
                 }}

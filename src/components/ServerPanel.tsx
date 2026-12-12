@@ -21,6 +21,7 @@ import RedisPanel from './panels/RedisPanel'
 import DockerPanel from './panels/DockerPanel'
 import TunnelPanel from './panels/TunnelPanel'
 import Terminal from './Terminal'
+import UploadPanel, { type UploadHandle } from './UploadPanel'
 import type { TerminalHandle } from './Terminal'
 import { parseConnectionHost } from './terminal/terminalActions'
 import type { TerminalConnectionState, TerminalDimensions } from './terminal/types'
@@ -51,8 +52,7 @@ interface ServerPanelProps {
   section: PanelSection
   onNavigate: (section: PanelSection) => void
   termRef?: Ref<TerminalHandle>
-  onStartUpload?: (files: { file: File; fileName: string; remotePath: string }[]) => void
-  onUploadComplete?: React.MutableRefObject<(() => void) | null>
+  onPendingChange?: (kind: string, busy: boolean) => void
   appSettings?: AppSettings
   onToggleAutoReconnect?: () => void
   onUpdateSettings?: (settings: Partial<AppSettings>) => Promise<void>
@@ -71,7 +71,7 @@ interface ServerPanelProps {
   onTerminalBackgroundOutput?: () => void
 }
 
-export default function ServerPanel({ sessionId, shell = 'posix', connHost, connUsername, section, onNavigate, termRef, onStartUpload, onUploadComplete, appSettings, onToggleAutoReconnect, onUpdateSettings, isSessionActive = true, connectionState, onReconnect, onCancelReconnect, onCloseSession, onNewSession, onDuplicateSession, onCloseOtherSessions, onNextSession, onPreviousSession, onEditConnection, onTerminalDimensionsChange, onTerminalBackgroundOutput }: ServerPanelProps) {
+export default function ServerPanel({ sessionId, shell = 'posix', connHost, connUsername, section, onNavigate, termRef, onPendingChange, appSettings, onToggleAutoReconnect, onUpdateSettings, isSessionActive = true, connectionState, onReconnect, onCancelReconnect, onCloseSession, onNewSession, onDuplicateSession, onCloseOtherSessions, onNextSession, onPreviousSession, onEditConnection, onTerminalDimensionsChange, onTerminalBackgroundOutput }: ServerPanelProps) {
   const terminalHandleRef = useRef<TerminalHandle | null>(null)
   const setTerminalHandle = useCallback((handle: TerminalHandle | null) => {
     terminalHandleRef.current = handle
@@ -133,12 +133,7 @@ export default function ServerPanel({ sessionId, shell = 'posix', connHost, conn
     setActiveSection('terminal')
   }
 
-  // 处理上传完成事件，刷新当前目录
-  const handleUploadComplete = useCallback(() => {
-    if (fileBrowserRef.current && activeSection === 'files') {
-      fileBrowserRef.current.refreshCurrentDirectory()
-    }
-  }, [activeSection])
+  const uploadRef = useRef<UploadHandle>(null)
 
   // ponytail：切换标签页时自动聚焦 FileBrowser，使键盘快捷键立即生效
   useEffect(() => {
@@ -146,14 +141,6 @@ export default function ServerPanel({ sessionId, shell = 'posix', connHost, conn
       fileBrowserRef.current.focus()
     }
   }, [activeSection, isSessionActive])
-
-  useEffect(() => {
-    if (!onUploadComplete || !isSessionActive) return
-    onUploadComplete.current = handleUploadComplete
-    return () => {
-      if (onUploadComplete.current === handleUploadComplete) onUploadComplete.current = null
-    }
-  }, [onUploadComplete, handleUploadComplete, isSessionActive])
 
   const endpoint = connHost ? parseConnectionHost(connHost) : null
   const endpointText = endpoint ? `${endpoint.host}:${endpoint.port}` : ''
@@ -229,7 +216,7 @@ export default function ServerPanel({ sessionId, shell = 'posix', connHost, conn
           />
         </div>
         {isMounted('files') && <div style={{ display: activeSection === 'files' ? 'block' : 'none', height: '100%' }}>
-          <FileBrowser sessionId={sessionId} shell={shell} connHost={connHost} connUsername={connUsername} jumpToPath={jumpToPath} ref={fileBrowserRef} onCdHere={handleCdHere} onStartUpload={onStartUpload} onNavigateToSoftware={() => setActiveSection('software')} />
+          <FileBrowser sessionId={sessionId} shell={shell} connHost={connHost} connUsername={connUsername} jumpToPath={jumpToPath} ref={fileBrowserRef} onCdHere={handleCdHere} onPendingChange={busy => onPendingChange?.('files', busy)} onStartUpload={files => uploadRef.current?.enqueue(sessionId, files)} onNavigateToSoftware={() => setActiveSection('software')} />
         </div>}
         {isMounted('sites') && <div style={{ display: activeSection === 'sites' ? 'block' : 'none', height: '100%' }}>
           <SitesPanel sessionId={sessionId} onOpenFolder={handleInternalOpenFolder} visible={activeSection === 'sites'} onNavigateToSoftware={() => setActiveSection('software')} />
@@ -242,6 +229,17 @@ export default function ServerPanel({ sessionId, shell = 'posix', connHost, conn
         </div>}
         {activeSection !== 'terminal' && activeSection !== 'files' && activeSection !== 'sites' && activeSection !== 'software' && activeSection !== 'update' && renderContent()}
       </div>
+      {sessionId && isMounted('files') && (
+        <UploadPanel
+          key={sessionId}
+          ref={uploadRef}
+          sessionId={sessionId}
+          isWindows={isWindows}
+          workers={appSettings?.upload_workers ?? 3}
+          onPendingChange={busy => onPendingChange?.('upload', busy)}
+          onComplete={() => fileBrowserRef.current?.refreshCurrentDirectory()}
+        />
+      )}
     </div>
   )
 }

@@ -198,6 +198,7 @@
       "restored": "连接已恢复"
     },
     "tabs": {
+      "pendingWork": "「{{name}}」有未保存的编辑或正在进行的文件传输。继续可能丢失修改或中断传输。仍要继续吗？",
       "openSessions": "已打开的会话",
       "search": "搜索会话、用户名或地址",
       "newTerminal": "在此服务器新建终端",

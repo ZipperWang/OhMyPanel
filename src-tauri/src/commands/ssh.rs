@@ -376,24 +376,102 @@ pub async fn ssh_check_space(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager
     ssh::session_check_space(&session, path).await
 }
 
+fn upload_directory(path: &str) -> Result<&str, String> {
+    let (parent, name) = path.rsplit_once('/').ok_or("Missing upload directory")?;
+    let id = name.strip_prefix(".ohmypanel-").and_then(|part| part.strip_suffix(".part"))
+        .ok_or("Invalid upload filename")?;
+    uuid::Uuid::parse_str(id).map_err(|_| "Invalid upload ID")?;
+    if !path.starts_with('/') || path.contains('\0') { return Err("Invalid upload path".into()); }
+    Ok(if parent.is_empty() { "/" } else { parent })
+}
+
 #[tauri::command]
-pub async fn ssh_upload_chunk(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, session_id: &str, remote_path: &str, data: Vec<u8>, offset: u64) -> Result<(), String> {
-    // ponytail：在 I/O 前释放 SshManager 锁；使用缓存的 SFTP 会话
-    let session = { let mgr = ssh_mgr.lock().await; mgr.get_session(session_id)? };
-    let sftp = ssh::session_open_sftp(&session).await?;
+pub async fn ssh_upload_chunk(
+    ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    use base64::Engine;
     use russh_sftp::protocol::OpenFlags;
-    let mut file = if offset == 0 {
-        sftp.create(remote_path).await
-    } else {
-        sftp.open_with_flags(remote_path, OpenFlags::WRITE).await
-    }.map_err(|e| format!("Failed to open file: {}", e))?;
     use tokio::io::{AsyncSeekExt, AsyncWriteExt};
+    let headers = request.headers();
+    let session_id = headers.get("x-session-id").and_then(|v| v.to_str().ok()).ok_or("Missing session ID")?;
+    let encoded = headers.get("x-upload-path").ok_or("Missing upload path")?;
+    let path = base64::engine::general_purpose::STANDARD.decode(encoded.as_bytes()).map_err(|e| e.to_string())?;
+    let temp_path = std::str::from_utf8(&path).map_err(|e| e.to_string())?;
+    upload_directory(temp_path)?;
+    let offset = headers.get("x-offset").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok())
+        .ok_or("Invalid upload offset")?;
+    let fallback: Vec<u8>;
+    let data = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes.as_slice(),
+        tauri::ipc::InvokeBody::Json(value) => {
+            fallback = serde::Deserialize::deserialize(value).map_err(|e: serde_json::Error| e.to_string())?;
+            &fallback
+        }
+    };
+    if data.len() > 1024 * 1024 { return Err("Upload chunk too large".into()); }
+    let session = ssh_mgr.lock().await.get_session(session_id)?;
+    let sftp = ssh::session_open_sftp(&session).await?;
+    let mut flags = OpenFlags::WRITE;
+    if offset == 0 { flags |= OpenFlags::CREATE; }
+    let mut file = sftp.open_with_flags(temp_path, flags).await.map_err(|e| format!("Open failed: {e}"))?;
     if offset != 0 {
         file.seek(std::io::SeekFrom::Start(offset)).await.map_err(|e| e.to_string())?;
     }
-    file.write_all(&data).await.map_err(|e| format!("Write failed: {}", e))?;
-    file.shutdown().await.map_err(|e| format!("Failed to finalize: {}", e))?;
+    file.write_all(data).await.map_err(|e| format!("Write failed: {e}"))?;
+    file.shutdown().await.map_err(|e| format!("Failed to finalize: {e}"))
+}
+
+#[tauri::command]
+pub async fn ssh_finish_upload(
+    ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, session_id: &str,
+    temp_path: &str, remote_path: &str, size: u64, batch: bool, overwrite: bool,
+) -> Result<(), String> {
+    let dir = upload_directory(temp_path)?;
+    let (parent, name) = remote_path.rsplit_once('/').ok_or("Invalid destination")?;
+    if parent != temp_path.rsplit_once('/').unwrap().0 || matches!(name, "" | "." | "..") || temp_path == remote_path {
+        return Err("Invalid upload destination".into());
+    }
+    let session = ssh_mgr.lock().await.get_session(session_id)?;
+    let sftp = ssh::session_open_sftp(&session).await?;
+    let meta = sftp.symlink_metadata(temp_path).await.map_err(|e| e.to_string())?;
+    if meta.is_symlink() || meta.size != Some(size) {
+        return Err("Incomplete upload".into());
+    }
+    if !batch && !overwrite {
+        return sftp.rename(temp_path, remote_path).await.map_err(|e| format!("Cannot create {name}: {e}"));
+    }
+    if session.shell == ssh::RemoteShell::Posix {
+        let temp = shell_arg(temp_path);
+        let dest = shell_arg(remote_path);
+        let cmd = if batch {
+            format!("tar --no-same-owner --keep-old-files -xf {temp} -C {}", shell_arg(dir))
+        } else {
+            format!("if [ -e {dest} ]; then cp -T -- {temp} {dest}; else mv -T -- {temp} {dest}; fi")
+        };
+        let (_, stderr, code) = ssh::session_exec_with_output(&session, &cmd, 300).await?;
+        if code != 0 { return Err(format!("Failed to save upload (exit {code}): {}", stderr.trim())); }
+        let _ = sftp.remove_file(temp_path).await;
+    } else {
+        if batch { return Err("Unsupported upload batch".into()); }
+        let script = r#"
+param($source, $target)
+if ([IO.File]::Exists($target)) { [IO.File]::Replace($source, $target, $null) }
+else { [IO.File]::Move($source, $target) }"#;
+        crate::windows::run(&session, script, &[
+            crate::windows::drive_path(temp_path)?, crate::windows::drive_path(remote_path)?,
+        ], 300).await?;
+    }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn ssh_discard_upload(
+    ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, session_id: &str, temp_path: &str,
+) -> Result<(), String> {
+    upload_directory(temp_path)?;
+    let session = ssh_mgr.lock().await.get_session(session_id)?;
+    let sftp = ssh::session_open_sftp(&session).await?;
+    sftp.remove_file(temp_path).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]

@@ -9,7 +9,9 @@ vi.mock('../src/components/Terminal', () => ({
   default: ({ sessionId, isActive, onBackgroundOutput }: any) =>
     <button data-session={sessionId} data-active={isActive} onClick={onBackgroundOutput} />,
 }))
-vi.mock('../src/components/FileBrowser', () => ({ default: () => <div>Files</div> }))
+vi.mock('../src/components/FileBrowser', () => ({
+  default: ({ onPendingChange }: any) => <button className="simulate-edit" onClick={() => onPendingChange(true)}>Files</button>,
+}))
 
 const servers = ['build', 'storage'].map((name, index) => ({
   id: name, name, username: 'user', host: '192.0.2.' + (index + 1), port: 22,
@@ -157,4 +159,32 @@ it('cleans up a late SSH connection when its placeholder closes', async () => {
   expect(selected()).toBe('sid-1')
   expect(disconnects).toEqual(['sid-2'])
   expect(document.querySelectorAll('.terminal-tab-wrap')).toHaveLength(1)
+})
+
+it('protects unsaved edits in a background tab before closing it', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  await act(async () => {
+    Array.from(document.querySelectorAll<HTMLButtonElement>('.sb-nav button')).find(item => item.textContent === 'nav.files')!.click()
+  })
+  await click('.simulate-edit')
+  await click('.terminal-strip-button.add')
+  await click('.terminal-tab-wrap:first-child .terminal-tab-close')
+  expect(confirm).toHaveBeenCalledWith('terminal.tabs.pendingWork')
+  expect(disconnects).toEqual([])
+  expect(document.querySelectorAll('.terminal-tab-wrap')).toHaveLength(2)
+  confirm.mockReturnValue(true)
+  await click('.terminal-tab-wrap:first-child .terminal-tab-close')
+  expect(disconnects).toEqual(['sid-1'])
+  expect(selected()).toBe('sid-2')
+})
+
+it('keeps a duplicate terminal connected when disconnecting the active tab', async () => {
+  await click('.terminal-strip-button.add')
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent('sidebar-disconnect', { detail: { configId: 'build' } }))
+  })
+  expect(disconnects).toEqual(['sid-2'])
+  await press('PageUp', { ctrlKey: true })
+  expect(selected()).toBe('sid-1')
+  expect(document.querySelector('.terminal-tab.active .terminal-tab-status.connected')).toBeTruthy()
 })

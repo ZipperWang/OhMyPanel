@@ -1,5 +1,6 @@
 use super::*;
-use crate::commands::ssh::{ssh_read_file, ssh_write_file};
+use crate::commands::ssh::{ssh_discard_upload, ssh_finish_upload, ssh_read_file, ssh_write_file};
+use base64::Engine;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 use tauri::Listener;
@@ -33,7 +34,10 @@ async fn loopback_ssh_sftp() {
     BufReader::new(server.stdout.take().unwrap()).read_line(&mut info).unwrap();
     let (port, public_key) = info.trim().split_once(' ').expect("SSH fixture did not start");
     let key = russh::keys::parse_public_key_base64(public_key).unwrap();
-    let app = tauri::test::mock_app();
+    let app = tauri::test::mock_builder()
+        .invoke_handler(tauri::generate_handler![crate::commands::ssh::ssh_upload_chunk])
+        .build(tauri::test::mock_context(tauri::test::noop_assets())).unwrap();
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
     let handle = app.handle();
     let (tx, mut rx) = mpsc::unbounded_channel();
     handle.listen("ssh-output", move |event| {
@@ -47,6 +51,16 @@ async fn loopback_ssh_sftp() {
     let manager = SshManager::new();
     manager.insert_session("local".into(), session.clone());
     handle.manage(Arc::new(Mutex::new(manager.clone())));
+    let mut alternate = session.clone();
+    alternate.connect_info.username = "another".into();
+    manager.insert_session("other".into(), alternate.clone());
+    assert_ne!(manager.file_cache_key("local"), manager.file_cache_key("other"));
+    alternate.connect_info.username = "demo".into();
+    alternate.connect_info.port = 0;
+    manager.insert_session("other".into(), alternate);
+    assert_ne!(manager.file_cache_key("local"), manager.file_cache_key("other"));
+    manager.remove_session("other");
+    assert!(manager.file_cache_key("other").is_err());
     let mut output = String::new();
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         while !output.contains('🙂') {
@@ -91,6 +105,38 @@ async fn loopback_ssh_sftp() {
     session_stream_file_to_local(&session, "/remote.txt", &local, handle, "local", Some(&ctrl)).await.unwrap();
     assert_eq!(std::fs::read(&local).unwrap(), large);
     assert_eq!(dir.path().read_dir().unwrap().count(), 2);
+
+    let temp = format!("/.ohmypanel-{}.part", uuid::Uuid::new_v4());
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&temp);
+    let writes = [
+        ("0", tauri::ipc::InvokeBody::Raw(vec![0, 255, 127])),
+        ("3", tauri::ipc::InvokeBody::Raw(vec![17, 33])),
+        ("3", tauri::ipc::InvokeBody::Json(serde_json::json!([17, 33]))),
+    ];
+    for (offset, body) in writes {
+        let mut request = tauri::webview::InvokeRequest {
+            cmd: "ssh_upload_chunk".into(),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url: if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" }.parse().unwrap(),
+            body,
+            headers: Default::default(),
+            invoke_key: tauri::test::INVOKE_KEY.to_string(),
+        };
+        request.headers.insert("x-session-id", "local".parse().unwrap());
+        request.headers.insert("x-upload-path", encoded.parse().unwrap());
+        request.headers.insert("x-offset", offset.parse().unwrap());
+        let window = webview.clone();
+        tokio::task::spawn_blocking(move || tauri::test::get_ipc_response(&window, request)).await.unwrap().unwrap();
+    }
+    assert!(ssh_finish_upload(handle.state(), "local", &temp, "/data.bin", 6, false, false).await.is_err());
+    assert!(!dir.path().join("data.bin").exists());
+    ssh_finish_upload(handle.state(), "local", &temp, "/data.bin", 5, false, false).await.unwrap();
+    assert_eq!(std::fs::read(dir.path().join("data.bin")).unwrap(), [0, 255, 127, 17, 33]);
+    assert!(ssh_discard_upload(handle.state(), "local", "/data.bin").await.is_err());
+    std::fs::write(dir.path().join(&temp[1..]), "partial").unwrap();
+    ssh_discard_upload(handle.state(), "local", &temp).await.unwrap();
+    assert!(!dir.path().join(&temp[1..]).exists());
 
     assert!(manager.reconnect("local", handle.clone()).await.is_err());
     assert!(manager.get_session("local").is_ok());

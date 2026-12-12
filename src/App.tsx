@@ -22,25 +22,6 @@ import './styles/ui.css'
 import './styles/shell.css'
 import './styles/overrides.css'
 
-interface UploadItem {
-  file: File
-  fileName: string
-  remotePath: string
-  status: 'pending' | 'uploading' | 'done' | 'error' | 'stopped'
-  error?: string
-  retryCount?: number
-}
-
-interface UploadState {
-  queue: UploadItem[]
-  totalBytes: number
-  uploadedBytes: number
-  speed: number
-  active: boolean
-  paused: boolean
-  workers: number
-}
-
 interface Settings {
   auto_reconnect: boolean
   reconnect_interval: number
@@ -119,6 +100,7 @@ function App() {
   const activeTermRef = useRef<TerminalHandle | null>(null)
   const activeTabIdRef = useRef<string | null>(null)
   const tabHistoryRef = useRef<string[]>([])
+  const pendingWork = useRef(new Map<string, Set<string>>())
   const activateSession = useCallback((tabId: string) => {
     if (activeTabIdRef.current === tabId) termRefMap.current.get(tabId)?.focus()
     activeTabIdRef.current = tabId
@@ -167,7 +149,6 @@ function App() {
   activeTabIdRef.current = activeTabId
 
   const activeSession = sessions.find(s => s.tabId === activeTabId) || null
-  const activeSessionId = activeSession?.sessionId ?? null
   const selectedPanelSection = activeTabId
     ? sessionSections.get(activeTabId) || activeSession?.initialSection || 'dashboard'
     : 'dashboard'
@@ -198,7 +179,7 @@ function App() {
   }
 
   const handleDisconnectAction = (tabId: string) => {
-    if (closeTabOnDisconnectRef.current) removeSession(tabId)
+    if (closeTabOnDisconnectRef.current && !pendingWork.current.get(tabId)?.size) removeSession(tabId)
     else markDisconnected(tabId)
   }
 
@@ -216,6 +197,7 @@ function App() {
       normalRebootSessionsRef.current.delete(removedSession.sessionId)
     }
     reconnectGenerationRef.current.delete(tabId)
+    pendingWork.current.delete(tabId)
     tabHistoryRef.current = tabHistoryRef.current.filter(id => id !== tabId)
     const remaining = current.filter(session => session.tabId !== tabId)
     sessionsRef.current = remaining
@@ -237,7 +219,9 @@ function App() {
 
   const closeSession = (tabId: string) => {
     const session = sessionsRef.current.find(item => item.tabId === tabId)
-    if (session?.sessionId) {
+    if (!session) return
+    if (pendingWork.current.get(tabId)?.size && !window.confirm(t('terminal.tabs.pendingWork', { name: session.alias || session.name }))) return
+    if (session.sessionId) {
       invoke('ssh_disconnect', { sessionId: session.sessionId }).catch(() => {})
     }
     removeSession(tabId)
@@ -342,313 +326,6 @@ function App() {
     window.addEventListener('sidebar-disconnect', handleDisconnectRequest)
     return () => window.removeEventListener('sidebar-disconnect', handleDisconnectRequest)
   }, [])
-
-  // 上传队列状态
-  const [upload, setUpload] = useState<UploadState>({
-    queue: [], totalBytes: 0, uploadedBytes: 0, speed: 0, active: false, paused: false, workers: 0
-  })
-  const uploadPauseRef = useRef(false)
-  const uploadStopRef = useRef(false)
-  const uploadCompleteRef = useRef<(() => void) | null>(null)
-
-    // ponytail：在浏览器中构建 POSIX tar 归档，无需依赖
-  const createTar = async (entries: { name: string; file: File }[]): Promise<Uint8Array> => {
-    const chunks: Uint8Array[] = []
-    for (const { name, file } of entries) {
-      const data = new Uint8Array(await file.arrayBuffer())
-      const header = new Uint8Array(512)
-      const enc = new TextEncoder()
-      header.set(enc.encode(name), 0)
-      header.set(enc.encode('0000644\0'), 100)  // 模式
-      header.set(enc.encode('0001000\0'), 108)  // uid
-      header.set(enc.encode('0001000\0'), 116)  // gid
-      header.set(enc.encode(file.size.toString(8).padStart(11, '0') + '\0'), 124)
-      header.set(enc.encode(Math.floor(Date.now() / 1000).toString(8).padStart(11, '0') + '\0'), 136)
-      header.set(enc.encode('        '), 148) // 校验和占位符（空格）
-      header[156] = 0x30 // 类型 '0' = 普通文件
-      header.set(enc.encode('ustar\0'), 257)
-      header.set(enc.encode('00'), 263)
-      // 计算校验和
-      let cksum = 0
-      for (let i = 0; i < 512; i++) cksum += header[i]
-      header.set(enc.encode(cksum.toString(8).padStart(6, '0') + '\0 '), 148)
-      chunks.push(header)
-      chunks.push(data)
-      const padLen = (512 - (data.length % 512)) % 512
-      if (padLen > 0) chunks.push(new Uint8Array(padLen))
-    }
-    chunks.push(new Uint8Array(1024)) // 终止符
-    const total = chunks.reduce((s, c) => s + c.length, 0)
-    const result = new Uint8Array(total)
-    let off = 0
-    for (const c of chunks) { result.set(c, off); off += c.length }
-    return result
-  }
-
-  const handleStartUpload = useCallback(async (files: { file: File; fileName: string; remotePath: string }[]) => {
-    if (!activeSessionId || files.length === 0) return
-    const sid = activeSessionId
-    const totalBytes = files.reduce((sum, f) => sum + f.file.size, 0)
-    const retryCounts = new Map<string, number>()
-    const queue: UploadItem[] = files.map(f => ({ ...f, status: 'pending' as const, retryCount: 0 }))
-    setUpload({ queue, totalBytes, uploadedBytes: 0, speed: 0, active: true, paused: false, workers: 0 })
-    uploadPauseRef.current = false
-    uploadStopRef.current = false
-
-    let uploadedBytes = 0
-    let activeWorkers = 0
-    const startTime = Date.now()
-    const CHUNK_SIZE = 1024 * 1024
-    // ponytail：小于 1 MB 的文件进入 tar 批处理；大文件使用分块工作器
-    const SMALL_THRESHOLD = CHUNK_SIZE
-
-    const updateSpeed = () => {
-      const elapsed = (Date.now() - startTime) / 1000
-      const speed = elapsed > 0 ? uploadedBytes / elapsed : 0
-      setUpload(prev => ({ ...prev, uploadedBytes, speed, workers: activeWorkers }))
-    }
-
-    // ponytail：按父目录将小文件批量打包为 tar 归档，N 次 SFTP 操作减少为每个目录 1 次
-    // ponytail：单个文件始终使用分块上传，tar 批处理仅用于 2 个及以上的小文件
-    const smallFiles: typeof files = []
-    const largeFiles: typeof files = []
-    for (const f of files) {
-      if (activeSession?.shell === 'posix' && f.file.size < SMALL_THRESHOLD && f.file.size > 0) smallFiles.push(f)
-      else largeFiles.push(f)
-    }
-    if (smallFiles.length === 1) {
-      largeFiles.push(...smallFiles)
-      smallFiles.length = 0
-    }
-
-    if (smallFiles.length > 1) {
-      // 按父目录分组
-      const byDir = new Map<string, typeof files>()
-      for (const f of smallFiles) {
-        const parent = f.remotePath.substring(0, f.remotePath.lastIndexOf('/'))
-        if (!byDir.has(parent)) byDir.set(parent, [])
-        byDir.get(parent)!.push(f)
-      }
-
-      // 以并发数 3 处理目录
-      const dirEntries = [...byDir.entries()]
-      let dirIdx = 0
-      const batchWorker = async () => {
-        activeWorkers++
-        updateSpeed()
-        try {
-        while (dirIdx < dirEntries.length) {
-          if (uploadStopRef.current) return
-          const i = dirIdx++
-          const [parentDir, dirFiles] = dirEntries[i]
-
-          // 将批次标记为上传中
-          const indices = dirFiles.map(df => queue.indexOf(queue.find(q => q.remotePath === df.remotePath)!))
-          setUpload(prev => ({
-            ...prev,
-            queue: prev.queue.map((q, j) => indices.includes(j) ? { ...q, status: 'uploading' } : q)
-          }))
-
-          try {
-            const tarEntries = dirFiles.map(f => ({
-              name: f.fileName.split('/').pop()!, // 仅使用文件名，在目标目录中解压
-              file: f.file,
-            }))
-            const tarData = await createTar(tarEntries)
-            const tarPath = `${parentDir}/.__tb_${Date.now()}_${i}.tar`
-
-            // 分块上传 tar
-            let offset = 0
-            while (offset < tarData.length) {
-              if (uploadStopRef.current) return
-              const end = Math.min(offset + CHUNK_SIZE, tarData.length)
-              const chunk = tarData.slice(offset, end)
-              await invoke('ssh_upload_chunk', {
-                sessionId: sid, remotePath: tarPath, data: chunk, offset,
-              })
-              uploadedBytes += (end - offset)
-              offset = end
-              updateSpeed()
-            }
-
-            // 解压并清理
-            const escaped = (s: string) => s.replace(/'/g, "'\\''")
-            const cmd = `cd '${escaped(parentDir)}' && tar xf '${escaped(tarPath.split('/').pop()!)}' && rm -f '${escaped(tarPath.split('/').pop()!)}'`
-            const result = await invoke<[string, string, number]>('ssh_exec', { sessionId: sid, command: cmd })
-            if (result[2] !== 0) throw new Error(`tar extract failed: ${result[1]}`)
-
-            setUpload(prev => ({
-              ...prev,
-              queue: prev.queue.map((q, j) => indices.includes(j) ? { ...q, status: 'done' } : q)
-            }))
-          } catch (err) {
-            if (uploadStopRef.current) return
-            // ponytail：标记错误前，每个文件最多自动重试 3 次
-            const canRetry = dirFiles.every(f => (retryCounts.get(f.remotePath) || 0) < 3)
-            if (canRetry) {
-              dirFiles.forEach(f => retryCounts.set(f.remotePath, (retryCounts.get(f.remotePath) || 0) + 1))
-              await invoke('ssh_sftp_reset', { sessionId: sid }).catch(() => {})
-              await new Promise(r => setTimeout(r, 1000))
-              if (uploadStopRef.current) return
-              setUpload(prev => ({
-                ...prev,
-                queue: prev.queue.map((q, j) => indices.includes(j) ? { ...q, status: 'pending' as const, retryCount: retryCounts.get(q.remotePath) || 0 } : q)
-              }))
-              dirEntries.push([parentDir, dirFiles])
-            } else {
-              setUpload(prev => ({
-                ...prev,
-                queue: prev.queue.map((q, j) => indices.includes(j) ? { ...q, status: 'error', error: String(err), retryCount: retryCounts.get(q.remotePath) || 0 } : q)
-              }))
-            }
-          }
-        }
-        } finally { activeWorkers--; updateSpeed() }
-      }
-      const batchWorkers = Array.from({ length: Math.min(settings.upload_workers || 3, dirEntries.length) }, () => batchWorker())
-      await Promise.all(batchWorkers)
-    }
-
-    if (uploadStopRef.current) return
-
-    // ponytail：大文件和零字节文件通过分块工作器处理
-    const largeQueue: UploadItem[] = largeFiles.map(f => ({ ...f, status: 'pending' as const }))
-    if (largeQueue.length > 0) {
-      // 更新主队列，仅保留剩余的大文件
-      setUpload(prev => ({
-        ...prev,
-        queue: prev.queue.map(q => {
-          const inLarge = largeFiles.some(lf => lf.remotePath === q.remotePath)
-          return inLarge ? { ...q, status: 'pending' as const } : q
-        })
-      }))
-
-      const CONCURRENCY = Math.min(settings.upload_workers || 3, largeQueue.length)
-      let nextIndex = 0
-
-      const worker = async () => {
-        activeWorkers++
-        updateSpeed()
-        try {
-        while (true) {
-          if (uploadStopRef.current) return
-          const i = nextIndex++
-          if (i >= largeQueue.length) return
-          const item = largeQueue[i]
-
-          setUpload(prev => ({
-            ...prev,
-            queue: prev.queue.map(q => q.remotePath === item.remotePath ? { ...q, status: 'uploading' } : q)
-          }))
-
-          try {
-            let offset = 0
-            if (item.file.size === 0) {
-              await invoke('ssh_upload_chunk', { sessionId: sid, remotePath: item.remotePath, data: [], offset: 0 })
-            }
-            while (offset < item.file.size) {
-              if (uploadStopRef.current) return
-              while (uploadPauseRef.current) {
-                if (uploadStopRef.current) return
-                await new Promise(r => setTimeout(r, 100))
-              }
-
-              const end = Math.min(offset + CHUNK_SIZE, item.file.size)
-              const slice = item.file.slice(offset, end)
-              const buffer = await slice.arrayBuffer()
-              const chunkData = new Uint8Array(buffer)
-              try {
-                await invoke('ssh_upload_chunk', {
-                  sessionId: sid,
-                  remotePath: item.remotePath,
-                  data: chunkData,
-                  offset,
-                })
-              } catch (_chunkErr) {
-                if (uploadStopRef.current) return
-                await invoke('ssh_sftp_reset', { sessionId: sid }).catch(() => {})
-                await new Promise(r => setTimeout(r, 500))
-                if (uploadStopRef.current) return
-                await invoke('ssh_upload_chunk', {
-                  sessionId: sid,
-                  remotePath: item.remotePath,
-                  data: chunkData,
-                  offset,
-                })
-              }
-              uploadedBytes += (end - offset)
-              offset = end
-              updateSpeed()
-            }
-            setUpload(prev => ({
-              ...prev,
-              queue: prev.queue.map(q => q.remotePath === item.remotePath ? { ...q, status: 'done' } : q)
-            }))
-          } catch (err) {
-            if (uploadStopRef.current) return
-            // ponytail：标记错误前最多自动重试 3 次
-            const count = (retryCounts.get(item.remotePath) || 0) + 1
-            retryCounts.set(item.remotePath, count)
-            if (count < 3) {
-              await invoke('ssh_sftp_reset', { sessionId: sid }).catch(() => {})
-              await new Promise(r => setTimeout(r, 1000))
-              if (uploadStopRef.current) return
-              setUpload(prev => ({
-                ...prev,
-                queue: prev.queue.map(q => q.remotePath === item.remotePath ? { ...q, status: 'pending' as const, retryCount: count } : q)
-              }))
-              largeQueue.push(item)
-            } else {
-              setUpload(prev => ({
-                ...prev,
-                queue: prev.queue.map(q => q.remotePath === item.remotePath ? { ...q, status: 'error', error: String(err), retryCount: count } : q)
-              }))
-            }
-          }
-        }
-        } finally { activeWorkers--; updateSpeed() }
-      }
-
-      const workers = Array.from({ length: CONCURRENCY }, () => worker())
-      await Promise.all(workers)
-    }
-
-    if (!uploadStopRef.current) {
-      setUpload(prev => ({ ...prev, active: false, paused: false }))
-      uploadCompleteRef.current?.()
-    }
-  }, [activeSessionId, activeSession?.shell, settings.upload_workers])
-
-  const handlePauseUpload = useCallback(() => {
-    uploadPauseRef.current = true
-    setUpload(prev => ({ ...prev, paused: true }))
-  }, [])
-
-  const handleResumeUpload = useCallback(() => {
-    uploadPauseRef.current = false
-    setUpload(prev => ({ ...prev, paused: false }))
-  }, [])
-
-  // ponytail：停止操作会立即清空 UI，并通知工作器静默退出
-  const handleStopUpload = useCallback(() => {
-    uploadStopRef.current = true
-    uploadPauseRef.current = false
-    setUpload({ queue: [], totalBytes: 0, uploadedBytes: 0, speed: 0, active: false, paused: false, workers: 0 })
-  }, [])
-
-  const handleDismissUpload = useCallback(() => {
-    if (upload.active) return
-    setUpload({ queue: [], totalBytes: 0, uploadedBytes: 0, speed: 0, active: false, paused: false, workers: 0 })
-  }, [upload.active])
-
-  // ponytail：只重试失败文件，通过相同的上传流程将它们重新加入队列
-  const handleRetryFailed = useCallback(() => {
-    const failed = upload.queue.filter(q => q.status === 'error')
-    if (failed.length === 0) return
-    handleStartUpload(failed.map(f => ({ file: f.file, fileName: f.fileName, remotePath: f.remotePath })))
-    // handleStartUpload 会创建新的 retryCounts 映射，因此重试次数会重置为 0
-  }, [upload.queue, handleStartUpload])
-
 
   const handleCreateConnection = async (data: ConnectionDraft) => {
   // 保存新连接
@@ -850,6 +527,7 @@ function App() {
   const handleDirectConnect = useCallback(async (conn: SidebarConnection, replaceTabId?: string, openTerminal = false) => {
     const existing = replaceTabId ? sessionsRef.current.find(session => session.tabId === replaceTabId) : undefined
     if (replaceTabId && !existing) return
+    if (existing && pendingWork.current.get(existing.tabId)?.size && !window.confirm(t('terminal.tabs.pendingWork', { name: existing.alias || existing.name }))) return
     const tabId = existing?.tabId ?? createTabId()
     if (connectingTabIdsRef.current.has(tabId)) {
       activateSession(tabId)
@@ -998,7 +676,7 @@ function App() {
     }
 
     void doConnect(conn.username, password, keyPath)
-  }, [loadConnections, activateSession])
+  }, [loadConnections, activateSession, t])
 
   const handleSelectConnection = (conn: SidebarConnection) => {
     const matching = sessionsRef.current.filter(session => session.configId === conn.id)
@@ -1047,7 +725,6 @@ function App() {
   const reconnectSession = async (tabId: string) => {
     const session = sessionsRef.current.find(item => item.tabId === tabId)
     if (!session) return
-    cancelReconnect(tabId)
     setConnectionErrors(prev => {
       if (!prev.has(tabId)) return prev
       const next = new Map(prev)
@@ -1296,8 +973,15 @@ function App() {
                   section={sessionSections.get(s.tabId) || s.initialSection}
                   onNavigate={section => navigateSession(s.tabId, section)}
                   termRef={getTerminalRef(s.tabId)}
-                  onStartUpload={handleStartUpload}
-                  onUploadComplete={uploadCompleteRef}
+                  onPendingChange={(kind, busy) => {
+                    if (busy) {
+                      const pending = pendingWork.current.get(s.tabId) ?? new Set<string>()
+                      pending.add(kind)
+                      pendingWork.current.set(s.tabId, pending)
+                    } else {
+                      pendingWork.current.get(s.tabId)?.delete(kind)
+                    }
+                  }}
                   appSettings={settings}
                   onToggleAutoReconnect={toggleAutoReconnect}
                   onUpdateSettings={handleUpdateSettings}
@@ -1332,136 +1016,6 @@ function App() {
           </div>
         </TerminalWorkspace>
       </main>
-
-      {/* 浮动上传面板 */}
-      {upload.queue.length > 0 && (
-        <UploadPanel
-          upload={upload}
-          onPause={handlePauseUpload}
-          onResume={handleResumeUpload}
-          onStop={handleStopUpload}
-          onDismiss={handleDismissUpload}
-                    onRetry={handleRetryFailed}
-        />
-      )}
-
-
-    </div>
-  )
-}
-
-
-
-function UploadPanel({ upload, onPause, onResume, onStop, onDismiss, onRetry }: {
-  upload: UploadState
-  onPause: () => void
-  onResume: () => void
-  onStop: () => void
-  onDismiss: () => void
-    onRetry: () => void
-}) {
-  const { t } = useTranslation()
-  const [collapsed, setCollapsed] = useState(false)
-  const [showStopConfirm, setShowStopConfirm] = useState(false)
-  const [stopInput, setStopInput] = useState('')
-  const stopInputRef = useRef<HTMLInputElement>(null)
-  const stopConfirmed = stopInput.trim().toLowerCase() === 'stop'
-  const pct = upload.totalBytes > 0 ? Math.round((upload.uploadedBytes / upload.totalBytes) * 100) : 0
-  const uploadedMB = (upload.uploadedBytes / 1048576).toFixed(1)
-  const totalMB = (upload.totalBytes / 1048576).toFixed(1)
-  const remainingMB = ((upload.totalBytes - upload.uploadedBytes) / 1048576).toFixed(1)
-  const speedStr = upload.speed >= 1048576
-    ? `${(upload.speed / 1048576).toFixed(1)} MB/s`
-    : `${(upload.speed / 1024).toFixed(0)} KB/s`
-  const doneCount = upload.queue.filter(q => q.status === 'done').length
-  const allDone = !upload.active && upload.queue.every(q => q.status === 'done' || q.status === 'error' || q.status === 'stopped')
-    const failedCount = upload.queue.filter(q => q.status === 'error').length
-
-  return (
-    <div className={`upload-panel ${collapsed ? 'collapsed' : ''}`}>
-      <div className="upload-panel-header" onClick={() => setCollapsed(!collapsed)}>
-        <span className="upload-panel-title">
-          {upload.active ? (upload.paused ? t('upload.paused') : t('upload.uploading')) : allDone ? t('upload.complete') : t('upload.stopped')}
-          {' '}{doneCount}/{upload.queue.length}
-          {upload.active && !upload.paused && ` — ${pct}% — ${upload.workers}`}
-        </span>
-        <span className="upload-panel-toggle">{collapsed ? '^' : 'v'}</span>
-      </div>
-      {!collapsed && (
-        <>
-          {upload.active && (
-            <div className="upload-panel-progress">
-              <div className="upload-progress-track">
-                <div className="upload-progress-fill" style={{ width: `${pct}%` }} />
-              </div>
-              <div className="upload-progress-info">
-                {uploadedMB}M / {totalMB}M | {t('upload.remaining')} {remainingMB}M | {speedStr}
-              </div>
-            </div>
-          )}
-          <div className="upload-panel-queue">
-            {upload.queue.map((item, i) => (
-              <div key={i} className={`upload-queue-item ${item.status}`}>
-                <span className="upload-item-name" title={item.fileName}>{item.fileName}</span>
-                <span className="upload-item-size">{(item.file.size / 1048576).toFixed(1)}M</span>
-                {item.retryCount && item.retryCount > 0 && item.status === 'pending' && <span className="upload-item-retry">{item.retryCount}/3</span>}
-                {item.error && <span className="upload-item-error" title={item.error}>!</span>}
-              </div>
-            ))}
-          </div>
-          <div className="upload-panel-actions">
-            {upload.active && !upload.paused && (
-              <>
-                <button className="upload-btn" onClick={onPause} title={t('upload.pause')}>{t('upload.pause')}</button>
-                <button className="upload-btn" onClick={() => { setShowStopConfirm(true); setStopInput('') }} title={t('upload.stop')}>{t('upload.stop')}</button>
-              </>
-            )}
-            {upload.active && upload.paused && (
-              <>
-                <button className="upload-btn" onClick={onResume} title={t('upload.resume')}>{t('upload.resume')}</button>
-                <button className="upload-btn" onClick={() => { setShowStopConfirm(true); setStopInput('') }} title={t('upload.stop')}>{t('upload.stop')}</button>
-              </>
-            )}
-            {!upload.active && (
-              <>
-                {failedCount > 0 && (
-                  <button className="upload-btn" onClick={onRetry} title={t('upload.retryFailed')}>{t('upload.retryFailed')} ({failedCount})</button>
-                )}
-                <button className="upload-btn" onClick={onDismiss} title={t('common.close')}>{t('common.close')}</button>
-              </>
-            )}
-          </div>
-        </>
-      )}
-
-      {/* 停止确认弹窗 */}
-      {showStopConfirm && (
-        <div className="fb-dialog-overlay" onClick={() => setShowStopConfirm(false)}>
-          <div className="fb-dialog" onClick={(e) => e.stopPropagation()} style={{ minWidth: 380 }}>
-            <button className="modal-close-btn" onClick={() => setShowStopConfirm(false)} title={t('common.close')}>×</button>
-            <div className="fb-dialog-title" style={{ marginBottom: 12 }}>{t('upload.confirmStopTitle')}</div>
-            <p style={{ margin: '0 0 16px', fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.6 }}>
-              {t('upload.confirmStopMsg')}
-            </p>
-            <input
-              ref={stopInputRef}
-              className="fb-dialog-input"
-              value={stopInput}
-              onChange={e => setStopInput(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter' && stopConfirmed) { onStop(); setShowStopConfirm(false) } }}
-              placeholder={t('upload.confirmStopPlaceholder')}
-              autoFocus
-              style={{ width: '100%', padding: '8px 12px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)', fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
-            />
-            <div className="fb-dialog-actions">
-              <button className="fb-dialog-btn" onClick={() => setShowStopConfirm(false)}>{t('common.cancel')}</button>
-              <button className="fb-dialog-btn danger" disabled={!stopConfirmed} onClick={() => { onStop(); setShowStopConfirm(false) }} style={{ opacity: stopConfirmed ? 1 : 0.4 }}>
-                {t('upload.stop')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

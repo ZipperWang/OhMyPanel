@@ -198,6 +198,7 @@
       "restored": "Verbindung wiederhergestellt"
     },
     "tabs": {
+      "pendingWork": "„{{name}}“ enthält ungespeicherte Änderungen oder eine laufende Dateiübertragung. Änderungen könnten verloren gehen oder die Übertragung könnte abbrechen. Fortfahren?",
       "openSessions": "Offene Sitzungen",
       "search": "Sitzung, Benutzer oder Host suchen",
       "newTerminal": "Neues Terminal auf diesem Server",

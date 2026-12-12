@@ -198,6 +198,7 @@
       "restored": "Conexão restaurada"
     },
     "tabs": {
+      "pendingWork": "“{{name}}” tem alterações não salvas ou uma transferência em andamento. Você pode perder alterações ou interromper a transferência. Continuar?",
       "openSessions": "Sessões abertas",
       "search": "Pesquisar sessões, usuários ou hosts",
       "newTerminal": "Novo terminal neste servidor",

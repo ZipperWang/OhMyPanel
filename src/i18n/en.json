@@ -198,6 +198,7 @@
       "restored": "Connection restored"
     },
     "tabs": {
+      "pendingWork": "“{{name}}” has unsaved changes or a file transfer in progress. Continuing may discard edits or interrupt the transfer. Continue?",
       "openSessions": "Open sessions",
       "search": "Search sessions, users or hosts",
       "newTerminal": "New terminal on this server",

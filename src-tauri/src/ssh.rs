@@ -382,6 +382,12 @@ impl SshManager {
             .map(|s| s.connect_info.host.clone())
     }
 
+    pub fn file_cache_key(&self, session_id: &str) -> Result<String, String> {
+        let sessions = self.sessions.read().unwrap();
+        let info = &sessions.get(session_id).ok_or("Session not found")?.connect_info;
+        serde_json::to_string(&(info.host.to_lowercase(), info.port, &info.username)).map_err(|e| e.to_string())
+    }
+
     pub fn remove_session(&self, session_id: &str) -> Option<SshSession> {
         self.sessions.write().unwrap().remove(session_id)
     }

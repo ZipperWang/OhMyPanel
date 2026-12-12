@@ -198,6 +198,7 @@
       "restored": "Connexion rétablie"
     },
     "tabs": {
+      "pendingWork": "« {{name}} » contient des modifications non enregistrées ou un transfert en cours. Continuer risque de perdre ces modifications ou d’interrompre le transfert. Continuer ?",
       "openSessions": "Sessions ouvertes",
       "search": "Rechercher une session, un utilisateur ou un hôte",
       "newTerminal": "Nouveau terminal sur ce serveur",

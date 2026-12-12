@@ -7,7 +7,7 @@ use crate::{DbPool, ssh::SshManager, db::{FbDirCache, FbFavorites}};
 #[tauri::command]
 pub async fn fb_favorites_list(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, db: tauri::State<'_, DbPool>, session_id: &str) -> Result<Vec<String>, String> {
     let mgr = ssh_mgr.lock().await;
-    let host = mgr.get_host(session_id).unwrap_or_default();
+    let host = mgr.get_host(session_id).ok_or("Session not found")?;
     let conn = db.lock().map_err(|e| e.to_string())?;
     Ok(FbFavorites::list(&conn, &host))
 }
@@ -15,7 +15,7 @@ pub async fn fb_favorites_list(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManag
 #[tauri::command]
 pub async fn fb_favorites_add(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, db: tauri::State<'_, DbPool>, session_id: &str, path: &str) -> Result<(), String> {
     let mgr = ssh_mgr.lock().await;
-    let host = mgr.get_host(session_id).unwrap_or_default();
+    let host = mgr.get_host(session_id).ok_or("Session not found")?;
     let conn = db.lock().map_err(|e| e.to_string())?;
     FbFavorites::add(&conn, &host, path)
 }
@@ -23,7 +23,7 @@ pub async fn fb_favorites_add(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManage
 #[tauri::command]
 pub async fn fb_favorites_remove(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, db: tauri::State<'_, DbPool>, session_id: &str, path: &str) -> Result<(), String> {
     let mgr = ssh_mgr.lock().await;
-    let host = mgr.get_host(session_id).unwrap_or_default();
+    let host = mgr.get_host(session_id).ok_or("Session not found")?;
     let conn = db.lock().map_err(|e| e.to_string())?;
     FbFavorites::remove(&conn, &host, path)
 }
@@ -32,8 +32,7 @@ pub async fn fb_favorites_remove(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshMan
 
 #[tauri::command]
 pub async fn fb_cache_get(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, db: tauri::State<'_, DbPool>, session_id: &str, path: &str) -> Result<Option<(String, i64)>, String> {
-    let mgr = ssh_mgr.lock().await;
-    let host = mgr.get_host(session_id).unwrap_or_default();
+    let host = ssh_mgr.lock().await.file_cache_key(session_id)?;
     let conn = db.lock().map_err(|e| e.to_string())?;
     // ponytail: 检查是否启用缓存
     let enabled: bool = conn.query_row("SELECT value FROM settings WHERE key = 'cache_enabled'", [], |r| r.get::<_, String>(0)).ok().and_then(|v| v.parse().ok()).unwrap_or(true);
@@ -45,8 +44,7 @@ pub async fn fb_cache_get(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>
 
 #[tauri::command]
 pub async fn fb_cache_put(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, db: tauri::State<'_, DbPool>, session_id: &str, path: &str, data: &str, file_count: u32) -> Result<(), String> {
-    let mgr = ssh_mgr.lock().await;
-    let host = mgr.get_host(session_id).unwrap_or_default();
+    let host = ssh_mgr.lock().await.file_cache_key(session_id)?;
     let conn = db.lock().map_err(|e| e.to_string())?;
     let enabled: bool = conn.query_row("SELECT value FROM settings WHERE key = 'cache_enabled'", [], |r| r.get::<_, String>(0)).ok().and_then(|v| v.parse().ok()).unwrap_or(true);
     if !enabled { return Ok(()); }
@@ -58,8 +56,7 @@ pub async fn fb_cache_put(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>
 // ponytail: 更新 cached_at，不重写数据内容
 #[tauri::command]
 pub async fn fb_cache_touch(ssh_mgr: tauri::State<'_, Arc<AsyncMutex<SshManager>>>, db: tauri::State<'_, DbPool>, session_id: &str, path: &str) -> Result<(), String> {
-    let mgr = ssh_mgr.lock().await;
-    let host = mgr.get_host(session_id).unwrap_or_default();
+    let host = ssh_mgr.lock().await.file_cache_key(session_id)?;
     let conn = db.lock().map_err(|e| e.to_string())?;
     let enabled: bool = conn.query_row("SELECT value FROM settings WHERE key = 'cache_enabled'", [], |r| r.get::<_, String>(0)).ok().and_then(|v| v.parse().ok()).unwrap_or(true);
     if !enabled { return Ok(()); }
