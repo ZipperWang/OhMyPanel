@@ -49,4 +49,7 @@ async def main():
 
 
 secret = sys.stdin.readline().strip()
-asyncio.run(main())
+if sys.platform == "win32":
+    asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)
+else:
+    asyncio.run(main())
