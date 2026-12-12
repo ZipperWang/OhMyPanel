@@ -198,6 +198,11 @@
       "restored": "Conexão restaurada"
     },
     "tabs": {
+      "openSessions": "Sessões abertas",
+      "search": "Pesquisar sessões, usuários ou hosts",
+      "newTerminal": "Novo terminal neste servidor",
+      "openTerminal": "Ir para o terminal",
+      "rename": "Renomear aba",
       "sessionMenu": "Menu de sessões",
       "terminalMenu": "Menu do terminal",
       "closeNamed": "Fechar {{name}}",

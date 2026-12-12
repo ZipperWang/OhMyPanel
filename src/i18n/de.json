@@ -198,6 +198,11 @@
       "restored": "Verbindung wiederhergestellt"
     },
     "tabs": {
+      "openSessions": "Offene Sitzungen",
+      "search": "Sitzung, Benutzer oder Host suchen",
+      "newTerminal": "Neues Terminal auf diesem Server",
+      "openTerminal": "Zum Terminal wechseln",
+      "rename": "Tab umbenennen",
       "sessionMenu": "Sitzungsmenü",
       "terminalMenu": "Terminalmenü",
       "closeNamed": "{{name}} schließen",

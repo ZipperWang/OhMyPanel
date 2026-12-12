@@ -198,6 +198,11 @@
       "restored": "连接已恢复"
     },
     "tabs": {
+      "openSessions": "已打开的会话",
+      "search": "搜索会话、用户名或地址",
+      "newTerminal": "在此服务器新建终端",
+      "openTerminal": "切换到终端",
+      "rename": "重命名标签",
       "sessionMenu": "会话菜单",
       "terminalMenu": "终端菜单",
       "closeNamed": "关闭 {{name}}",

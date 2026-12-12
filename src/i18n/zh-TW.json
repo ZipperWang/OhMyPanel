@@ -198,6 +198,11 @@
       "restored": "連線已恢復"
     },
     "tabs": {
+      "openSessions": "已開啟的工作階段",
+      "search": "搜尋工作階段、使用者名稱或位址",
+      "newTerminal": "在此伺服器開啟新終端機",
+      "openTerminal": "切換到終端機",
+      "rename": "重新命名分頁",
       "sessionMenu": "工作階段選單",
       "terminalMenu": "終端機選單",
       "closeNamed": "關閉 {{name}}",

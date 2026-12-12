@@ -198,6 +198,11 @@
       "restored": "接続が復旧しました"
     },
     "tabs": {
+      "openSessions": "開いているセッション",
+      "search": "セッション、ユーザー、ホストを検索",
+      "newTerminal": "このサーバーで新しい端末を開く",
+      "openTerminal": "端末に切り替え",
+      "rename": "タブ名を変更",
       "sessionMenu": "セッションメニュー",
       "terminalMenu": "ターミナルメニュー",
       "closeNamed": "{{name}} を閉じる",

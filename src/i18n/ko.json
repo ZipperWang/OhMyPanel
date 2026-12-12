@@ -198,6 +198,11 @@
       "restored": "연결 복구됨"
     },
     "tabs": {
+      "openSessions": "열린 세션",
+      "search": "세션, 사용자 또는 호스트 검색",
+      "newTerminal": "이 서버에 새 터미널 열기",
+      "openTerminal": "터미널로 전환",
+      "rename": "탭 이름 변경",
       "sessionMenu": "세션 메뉴",
       "terminalMenu": "터미널 메뉴",
       "closeNamed": "{{name}} 닫기",

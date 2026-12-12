@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { open as openExternal } from '@tauri-apps/plugin-shell'
 import { useTranslation } from 'react-i18next'
@@ -109,7 +109,8 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
   const fitFrameRef = useRef<number | null>(null)
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const restoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const previousConnectionKindRef = useRef(connectionState.kind)
+  const hasConnectedRef = useRef(false)
+  const previousKindRef = useRef(connectionState.kind)
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [searchCaseSensitive, setSearchCaseSensitive] = useState(false)
@@ -373,7 +374,6 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
     if (key === 'v' && event.shiftKey) return consume(pasteFromClipboard)
     if (key === 'f' && event.shiftKey) return consume(openSearch)
     if (key === 'p' && event.shiftKey) return consume(openCommandPalette)
-    if (key === 't' && event.shiftKey && callbackRef.current.onNewSession) return consume(callbackRef.current.onNewSession)
     if (key === 'w' && event.shiftKey && callbackRef.current.onCloseSession) return consume(callbackRef.current.onCloseSession)
     if (event.key === 'Tab' && event.shiftKey && callbackRef.current.onPreviousSession) return consume(callbackRef.current.onPreviousSession)
     if (event.key === 'Tab' && callbackRef.current.onNextSession) return consume(callbackRef.current.onNextSession)
@@ -417,6 +417,7 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
     term.loadAddon(new WebLinksAddon((_event, uri) => openWebLink(uri)))
     term.open(hostRef.current)
     term.attachCustomKeyEventHandler(event => {
+      if (!activeRef.current) return false
       if (event.type !== 'keydown') return true
       const modifier = event.ctrlKey || event.metaKey
       if (modifier && !event.altKey && !event.shiftKey && event.key.toLocaleLowerCase() === 'c' && term.hasSelection()) return false
@@ -429,7 +430,7 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
 
     const inputDisposable = term.onData(data => {
       const sid = sidRef.current
-      if (sid && connectionKindRef.current === 'connected') invoke('ssh_input', { sessionId: sid, data }).catch(() => {})
+      if (activeRef.current && sid && connectionKindRef.current === 'connected') invoke('ssh_input', { sessionId: sid, data }).catch(() => {})
     })
     const resizeDisposable = term.onResize(() => syncPtySize(false))
     const selectionDisposable = term.onSelectionChange(() => setSelectionAvailable(term.hasSelection()))
@@ -446,6 +447,7 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
     const resizeObserver = new ResizeObserver(() => fitTerminal(false))
     resizeObserver.observe(host)
     fitTerminal(true)
+    if (activeRef.current) term.focus()
 
     return () => {
       resizeObserver.disconnect()
@@ -471,8 +473,14 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
     })
   }, [sessionId])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isActive) {
+      termRef.current?.blur()
+      setPendingPaste(null)
+      setDetailsOpen(false)
+      setSearchOpen(false)
+      setPaletteOpen(false)
+      setContextMenu(null)
       setSnippetsOpen(false)
       return
     }
@@ -487,8 +495,10 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
     }
     window.addEventListener('keydown', handler, true)
     fitTerminal(true)
-    requestAnimationFrame(focusTerminal)
-    return () => window.removeEventListener('keydown', handler, true)
+    focusTerminal()
+    return () => {
+      window.removeEventListener('keydown', handler, true)
+    }
   }, [fitTerminal, focusTerminal, isActive])
 
   useEffect(() => {
@@ -520,9 +530,17 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
   }, [searchCaseSensitive, searchOpen, searchQuery, searchRegex])
 
   useEffect(() => {
-    const previous = previousConnectionKindRef.current
-    previousConnectionKindRef.current = connectionState.kind
-    if (connectionState.kind !== 'connected' || (previous !== 'reconnecting' && previous !== 'connecting')) return
+    const previous = previousKindRef.current
+    previousKindRef.current = connectionState.kind
+    if (connectionState.kind !== 'connected') {
+      setRestored(false)
+      return
+    }
+    if (!hasConnectedRef.current) {
+      hasConnectedRef.current = true
+      return
+    }
+    if (previous === 'connected') return
     if (restoreTimerRef.current) clearTimeout(restoreTimerRef.current)
     setRestored(true)
     restoreTimerRef.current = setTimeout(() => setRestored(false), 2000)
@@ -561,8 +579,8 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
   }, [invalidRegex, searchCaseSensitive, searchQuery, searchRegex])
 
   const actions = useMemo<TerminalAction[]>(() => [
-    { id: 'new-session', label: t('terminal.actions.newSession'), shortcut: 'Ctrl+Shift+T', disabled: !onNewSession, restoreTerminalFocus: false, run: () => onNewSession?.() },
-    { id: 'duplicate-session', label: t('terminal.actions.duplicateCurrent'), disabled: !onDuplicateSession, restoreTerminalFocus: false, run: () => onDuplicateSession?.() },
+    { id: 'new-session', label: t('terminal.actions.newSession'), disabled: !onNewSession, restoreTerminalFocus: false, run: () => onNewSession?.() },
+    { id: 'duplicate-session', label: t('terminal.actions.duplicateCurrent'), shortcut: 'Ctrl+Shift+T', disabled: !onDuplicateSession, restoreTerminalFocus: false, run: () => onDuplicateSession?.() },
     { id: 'reconnect', label: t('terminal.actions.reconnectCurrent'), disabled: !onReconnect || connectionState.kind === 'connecting' || connectionState.kind === 'reconnecting', run: () => onReconnect?.() },
     { id: 'close-session', label: t('terminal.actions.closeCurrent'), shortcut: 'Ctrl+Shift+W', disabled: !onCloseSession, run: () => onCloseSession?.() },
     { id: 'close-other-sessions', label: t('terminal.actions.closeOthers'), disabled: !onCloseOtherSessions, run: () => onCloseOtherSessions?.() },

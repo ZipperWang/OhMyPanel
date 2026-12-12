@@ -62,6 +62,8 @@ interface ActiveSession {
   hostKey: string
   username: string
   initialSection: PanelSection
+  ordinal: number
+  alias?: string
   shell?: RemoteShell
 }
 
@@ -112,11 +114,17 @@ function App() {
   const [connectingTabIds, setConnectingTabIds] = useState<Set<string>>(new Set())
   const [error, setError] = useState('')
   const [toast, setToast] = useState('')
-  const [showWelcome, setShowWelcome] = useState(false)
   const termRefMap = useRef(new Map<string, TerminalHandle | null>())
   const termRefCallbacks = useRef(new Map<string, RefCallback<TerminalHandle>>())
   const activeTermRef = useRef<TerminalHandle | null>(null)
   const activeTabIdRef = useRef<string | null>(null)
+  const tabHistoryRef = useRef<string[]>([])
+  const activateSession = useCallback((tabId: string) => {
+    if (activeTabIdRef.current === tabId) termRefMap.current.get(tabId)?.focus()
+    activeTabIdRef.current = tabId
+    setActiveTabId(tabId)
+    tabHistoryRef.current = [tabId, ...tabHistoryRef.current.filter(id => id !== tabId)]
+  }, [])
   const [errorDialog, setErrorDialog] = useState<{ visible: boolean; message: string; type: 'auth' | 'network' | 'connection' | 'other' } | null>(null)
   const [pendingUpdate, setPendingUpdate] = useState<Update | null>(null)
   const [connectionErrors, setConnectionErrors] = useState<Map<string, { type: 'auth' | 'network' | 'connection' | 'other'; message: string }>>(new Map())
@@ -203,16 +211,24 @@ function App() {
     const current = sessionsRef.current
     const removedIndex = current.findIndex(session => session.tabId === tabId)
     const removedSession = current[removedIndex]
-    if (removedSession?.sessionId) clearTerminalOutput(removedSession.sessionId)
+    if (removedSession?.sessionId) {
+      clearTerminalOutput(removedSession.sessionId)
+      normalRebootSessionsRef.current.delete(removedSession.sessionId)
+    }
+    reconnectGenerationRef.current.delete(tabId)
+    tabHistoryRef.current = tabHistoryRef.current.filter(id => id !== tabId)
     const remaining = current.filter(session => session.tabId !== tabId)
     sessionsRef.current = remaining
     setSessions(remaining)
     setConnectedTabIds(prev => { const s = new Set(prev); s.delete(tabId); return s })
-    setActiveTabId(prev => {
-      if (prev !== tabId) return prev
-      if (remaining.length === 0) return null
-      return remaining[Math.min(Math.max(removedIndex, 0), remaining.length - 1)].tabId
-    })
+    if (activeTabIdRef.current === tabId) {
+      const next = tabHistoryRef.current[0] ?? remaining[Math.max(0, removedIndex - 1)]?.tabId
+      if (next) activateSession(next)
+      else {
+        activeTabIdRef.current = null
+        setActiveTabId(null)
+      }
+    }
     setConnectionErrors(prev => { const next = new Map(prev); next.delete(tabId); return next })
     setSessionSections(prev => { const next = new Map(prev); next.delete(tabId); return next })
     setTerminalDimensions(prev => { const next = new Map(prev); next.delete(tabId); return next })
@@ -241,7 +257,7 @@ function App() {
 
   useEffect(() => {
     activeTermRef.current = activeTabId ? (termRefMap.current.get(activeTabId) ?? null) : null
-    if (activeTabId) {
+    if (activeTabId && activePanelSection === 'terminal') {
       setUnreadSessions(prev => {
         if (!prev.has(activeTabId)) return prev
         const next = new Set(prev)
@@ -249,16 +265,28 @@ function App() {
         return next
       })
     }
-  }, [activeTabId])
+  }, [activeTabId, activePanelSection])
 
   // 侧边栏折叠状态（仅保存在本机）
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
-    try { return localStorage.getItem('sidebar_collapsed') === '1' } catch { return false }
+    try { return window.innerWidth < 720 || localStorage.getItem('sidebar_collapsed') === '1' } catch { return false }
   })
+  useEffect(() => {
+    const narrow = window.matchMedia('(max-width: 719px)')
+    const update = () => {
+      let preferred = false
+      try { preferred = localStorage.getItem('sidebar_collapsed') === '1' } catch {}
+      setSidebarCollapsed(narrow.matches || preferred)
+    }
+    narrow.addEventListener('change', update)
+    return () => narrow.removeEventListener('change', update)
+  }, [])
   const toggleSidebarCollapsed = () => {
     setSidebarCollapsed(previous => {
       const next = !previous
-      try { localStorage.setItem('sidebar_collapsed', next ? '1' : '0') } catch { /* 忽略 */ }
+      if (window.innerWidth >= 720) {
+        try { localStorage.setItem('sidebar_collapsed', next ? '1' : '0') } catch {}
+      }
       return next
     })
   }
@@ -286,7 +314,9 @@ function App() {
   useEffect(() => {
     const handleDisconnectRequest = (e: Event) => {
       const configId = (e as CustomEvent).detail?.configId
-      const matchingSessions = sessionsRef.current.filter(session => session.configId === configId)
+      const matching = sessionsRef.current.filter(session => session.configId === configId)
+      const matchingSessions = matching.filter(session => session.tabId === activeTabIdRef.current)
+      if (!matchingSessions.length && matching.length) matchingSessions.push(matching[0])
       for (const session of matchingSessions) {
         clearReconnectState(session.tabId)
         connectingTabIdsRef.current.delete(session.tabId)
@@ -304,7 +334,7 @@ function App() {
           invoke('ssh_disconnect', { sessionId: session.sessionId }).catch(() => {}),
           new Promise<void>(resolve => setTimeout(resolve, 3000)),
         ]).then(() => {
-          handleDisconnectAction(session.tabId)
+          if (sessionsRef.current.some(item => item.tabId === session.tabId && item.sessionId === session.sessionId)) handleDisconnectAction(session.tabId)
           setTimeout(() => manualDisconnectSessionsRef.current.delete(session.sessionId!), 10_000)
         })
       }
@@ -619,7 +649,6 @@ function App() {
     // handleStartUpload 会创建新的 retryCounts 映射，因此重试次数会重置为 0
   }, [upload.queue, handleStartUpload])
 
-  const [jumpToPath, setJumpToPath] = useState<string | null>(null)
 
   const handleCreateConnection = async (data: ConnectionDraft) => {
   // 保存新连接
@@ -819,11 +848,12 @@ function App() {
     return { type: 'other', message: errorMsg }
   }
 
-  const handleDirectConnect = useCallback(async (conn: SidebarConnection, replaceTabId?: string) => {
+  const handleDirectConnect = useCallback(async (conn: SidebarConnection, replaceTabId?: string, openTerminal = false) => {
     const existing = replaceTabId ? sessionsRef.current.find(session => session.tabId === replaceTabId) : undefined
+    if (replaceTabId && !existing) return
     const tabId = existing?.tabId ?? createTabId()
     if (connectingTabIdsRef.current.has(tabId)) {
-      setActiveTabId(tabId)
+      activateSession(tabId)
       return
     }
     const doConnect = async (username: string, password?: string, keyPath?: string) => {
@@ -834,6 +864,7 @@ function App() {
       const panelKey = `lastPanel_${username}@${hostKey}`
       const estCols = Math.max(80, Math.floor((window.innerWidth - (sidebarCollapsedRef.current ? 64 : 240) - 40) / 8.4))
       const estRows = Math.max(24, Math.floor((window.innerHeight - 100) / 17))
+      let sid = ''
       try {
         clearReconnectState(tabId)
         if (existing?.sessionId) {
@@ -844,7 +875,7 @@ function App() {
           await invoke('ssh_disconnect', { sessionId: existing.sessionId }).catch(() => {})
           clearTerminalOutput(existing.sessionId)
         }
-        const savedPanelValue = await invoke<string>('ui_state_get', { key: panelKey }).catch(() => '')
+        const savedPanelValue = openTerminal ? 'terminal' : await invoke<string>('ui_state_get', { key: panelKey }).catch(() => '')
         if (!connectingTabIdsRef.current.has(tabId)) return
         const savedPanel: PanelSection = isPanelSection(savedPanelValue) ? savedPanelValue : 'dashboard'
         const placeholder: ActiveSession = {
@@ -855,26 +886,27 @@ function App() {
           hostKey,
           username,
           initialSection: existing?.initialSection ?? savedPanel,
+          ordinal: existing?.ordinal ?? sessionsRef.current.reduce((n, s) => s.configId === conn.id ? Math.max(n, s.ordinal + 1) : n, 1),
+          alias: existing?.alias,
+          shell: existing?.shell,
         }
-        setSessions(prev => {
-          const next = prev.some(session => session.tabId === tabId)
-            ? prev.map(session => session.tabId === tabId ? placeholder : session)
-            : [...prev, placeholder]
-          sessionsRef.current = next
-          return next
-        })
+        sessionsRef.current = existing
+          ? sessionsRef.current.map(session => session.tabId === tabId ? placeholder : session)
+          : [...sessionsRef.current, placeholder]
+        setSessions(sessionsRef.current)
         setSessionSections(prev => prev.has(tabId) ? prev : new Map(prev).set(tabId, placeholder.initialSection))
         setConnectionErrors(prev => { const next = new Map(prev); next.delete(tabId); return next })
-        setActiveTabId(tabId)
+        activateSession(tabId)
         await ensureTerminalOutputBroker()
-        let sid = ''
         let hostKeyUpdates = 0
         while (!sid) {
+          if (!connectingTabIdsRef.current.has(tabId)) return
           try {
             sid = await invoke<string>('ssh_connect', {
               config: { connectionId: conn.id, host: conn.host, port: conn.port, username, password, keyPath, cols: estCols, rows: estRows },
             })
           } catch (error) {
+            if (!connectingTabIdsRef.current.has(tabId)) return
             const verification = parseHostKeyVerification(error)
             if (!verification || hostKeyUpdates >= 2) throw error
             const fingerprint = `SHA256:${verification.fingerprint}`
@@ -921,31 +953,25 @@ function App() {
           return
         }
         const shell = await invoke<RemoteShell>('ssh_get_shell', { sessionId: sid })
-        if (shell === 'posix' && conn.auth_type === 'password') {
-          try {
-            await invoke('ssh_provision_managed_key', { sessionId: sid, connectionId: conn.id })
-            void loadConnections()
-          } catch (provisionError) {
-            setToast(`SSH key setup failed: ${String(provisionError)}`)
-          }
+        if (!connectingTabIdsRef.current.has(tabId)) {
+          await invoke('ssh_disconnect', { sessionId: sid }).catch(() => {})
+          clearTerminalOutput(sid)
+          return
         }
-        setSessions(prev => {
-          const next = prev.map(session => session.tabId === tabId
-            ? { ...session, sessionId: sid, name: conn.name || conn.host, hostKey, username, shell }
-            : session)
-          sessionsRef.current = next
-          return next
-        })
+        sessionsRef.current = sessionsRef.current.map(session => session.tabId === tabId ? { ...session, sessionId: sid, shell } : session)
+        setSessions(sessionsRef.current)
         setConnectedTabIds(prev => new Set(prev).add(tabId))
         setConnectionErrors(prev => { const next = new Map(prev); next.delete(tabId); return next })
-        const WELCOME_INTERVAL = 6 * 60 * 60 * 1000
-        const lastShown = Number(localStorage.getItem('welcome_last_shown') || 0)
-        if (Date.now() - lastShown >= WELCOME_INTERVAL) {
-          setShowWelcome(true)
-          localStorage.setItem('welcome_last_shown', String(Date.now()))
-          setTimeout(() => setShowWelcome(false), 4000)
+        if (shell === 'posix' && conn.auth_type === 'password') {
+          void invoke('ssh_provision_managed_key', { sessionId: sid, connectionId: conn.id })
+            .then(loadConnections)
+            .catch(provisionError => setToast('SSH key setup failed: ' + String(provisionError)))
         }
       } catch (e) {
+        if (sid) {
+          void invoke('ssh_disconnect', { sessionId: sid }).catch(() => {})
+          clearTerminalOutput(sid)
+        }
         const msg = String(e)
         const { type, message } = classifyError(msg)
         if (connectingTabIdsRef.current.has(tabId)) {
@@ -973,14 +999,15 @@ function App() {
     }
 
     void doConnect(conn.username, password, keyPath)
-  }, [loadConnections])
+  }, [loadConnections, activateSession])
 
   const handleSelectConnection = (conn: SidebarConnection) => {
-    const existing = sessionsRef.current.find(session => session.tabId === activeTabIdRef.current && session.configId === conn.id)
-      ?? sessionsRef.current.find(session => session.configId === conn.id && connectedTabIds.has(session.tabId))
-      ?? sessionsRef.current.find(session => session.configId === conn.id)
+    const matching = sessionsRef.current.filter(session => session.configId === conn.id)
+    const existing = tabHistoryRef.current.find(id => connectedTabIds.has(id) && matching.some(session => session.tabId === id))
+      ?? matching.find(session => connectedTabIds.has(session.tabId))?.tabId
+      ?? matching[0]?.tabId
     if (existing) {
-      setActiveTabId(existing.tabId)
+      activateSession(existing)
       return
     }
     void handleDirectConnect(conn)
@@ -1047,7 +1074,7 @@ function App() {
       const connections = await invoke<TerminalSavedConnection[]>('config_list')
       const connection = connections.find(item => item.id === session.configId)
       if (!connection) throw new Error(t('terminal.connection.configurationMissing'))
-      await handleDirectConnect(connection)
+      await handleDirectConnect(connection, undefined, true)
     } catch (duplicateError) {
       const message = String(duplicateError)
       setErrorDialog({ visible: true, message, type: 'connection' })
@@ -1063,9 +1090,9 @@ function App() {
   const activateRelativeSession = (offset: number) => {
     const current = sessionsRef.current
     if (current.length < 2) return
-    const index = current.findIndex(session => session.tabId === activeTabId)
+    const index = current.findIndex(session => session.tabId === activeTabIdRef.current)
     const nextIndex = (Math.max(index, 0) + offset + current.length) % current.length
-    setActiveTabId(current[nextIndex].tabId)
+    activateSession(current[nextIndex].tabId)
   }
 
   const reorderSessions = (fromId: string, toId: string) => {
@@ -1123,20 +1150,18 @@ function App() {
     return { kind: 'disconnected', reason: connectionError?.message }
   }
 
-  const sessionCountByConfig = sessions.reduce((counts, session) => {
-    counts.set(session.configId, (counts.get(session.configId) ?? 0) + 1)
-    return counts
-  }, new Map<string, number>())
-  const sessionIndexByConfig = new Map<string, number>()
   const terminalTabs: TerminalSessionTabModel[] = sessions.map(session => {
     const endpoint = parseConnectionHost(session.hostKey)
-    const index = (sessionIndexByConfig.get(session.configId) ?? 0) + 1
-    sessionIndexByConfig.set(session.configId, index)
-    const name = (sessionCountByConfig.get(session.configId) ?? 0) > 1 ? `${session.name} · ${index}` : session.name
+    const name = session.alias || (session.ordinal === 1 ? session.name : session.name + ' · ' + session.ordinal)
+    const section = sessionSections.get(session.tabId) ?? session.initialSection
     return {
       id: session.tabId,
       configId: session.configId,
       name,
+      alias: session.alias,
+      ordinal: session.ordinal,
+      label: session.alias || session.name,
+      section: supportsSection(section, session.shell) ? section : 'dashboard',
       username: session.username,
       host: endpoint.host,
       port: endpoint.port,
@@ -1151,10 +1176,19 @@ function App() {
       sessions={terminalTabs}
       activeId={activeTabId}
       commandAvailable={activePanelSection === 'terminal'}
-      onActivate={setActiveTabId}
+      connections={connections}
+      onActivate={activateSession}
+      onFocusTerminal={() => activeTermRef.current?.focus()}
+      onTerminal={id => { navigateSession(id, 'terminal'); activateSession(id) }}
+      onDuplicate={id => void duplicateSession(id)}
+      onRename={(id, alias) => {
+        sessionsRef.current = sessionsRef.current.map(session => session.tabId === id ? { ...session, alias } : session)
+        setSessions(sessionsRef.current)
+      }}
+      onReconnect={id => void reconnectSession(id)}
       onClose={closeSession}
       onNewSession={requestNewSession}
-      onConnect={connection => void handleDirectConnect(connection)}
+      onConnect={connection => void handleDirectConnect(connection, undefined, true)}
       onOpenCommandPalette={() => activeTermRef.current?.openCommandPalette()}
       onOpenSnippets={() => activeTermRef.current?.openSnippets()}
       onReorder={reorderSessions}
@@ -1262,8 +1296,6 @@ function App() {
                   connUsername={s.username}
                   section={sessionSections.get(s.tabId) || s.initialSection}
                   onNavigate={section => navigateSession(s.tabId, section)}
-                  jumpToPath={s.tabId === activeTabId ? jumpToPath : null}
-                  setJumpToPath={setJumpToPath}
                   termRef={getTerminalRef(s.tabId)}
                   onStartUpload={handleStartUpload}
                   onUploadComplete={uploadCompleteRef}
@@ -1314,22 +1346,7 @@ function App() {
         />
       )}
 
-      {/* 欢迎弹窗 */}
-      {showWelcome && (
-        <div className="welcome-overlay">
-          <div className="welcome-modal">
-            <button className="welcome-close-btn" onClick={() => setShowWelcome(false)} title={t('common.close')}>×</button>
-            <div className="welcome-icon"></div>
-            <h2 className="welcome-title">{t('welcome.title')}</h2>
-            <p className="welcome-subtitle">{t('welcome.subtitle')}</p>
-            <div className="welcome-features">
-              <span>{t('welcome.secureConnections')}</span>
-              <span>{t('welcome.fileManagement')}</span>
-              <span>{t('welcome.serverControl')}</span>
-            </div>
-          </div>
-        </div>
-      )}
+
     </div>
   )
 }

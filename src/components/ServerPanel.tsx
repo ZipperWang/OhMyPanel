@@ -50,8 +50,6 @@ interface ServerPanelProps {
   // ponytail：当前面板由 App 统一控制，导航栏位于全局侧边栏
   section: PanelSection
   onNavigate: (section: PanelSection) => void
-  jumpToPath?: string | null
-  setJumpToPath?: (path: string | null) => void
   termRef?: Ref<TerminalHandle>
   onStartUpload?: (files: { file: File; fileName: string; remotePath: string }[]) => void
   onUploadComplete?: React.MutableRefObject<(() => void) | null>
@@ -73,7 +71,7 @@ interface ServerPanelProps {
   onTerminalBackgroundOutput?: () => void
 }
 
-export default function ServerPanel({ sessionId, shell = 'posix', connHost, connUsername, section, onNavigate, jumpToPath, setJumpToPath, termRef, onStartUpload, onUploadComplete, appSettings, onToggleAutoReconnect, onUpdateSettings, isSessionActive = true, connectionState, onReconnect, onCancelReconnect, onCloseSession, onNewSession, onDuplicateSession, onCloseOtherSessions, onNextSession, onPreviousSession, onEditConnection, onTerminalDimensionsChange, onTerminalBackgroundOutput }: ServerPanelProps) {
+export default function ServerPanel({ sessionId, shell = 'posix', connHost, connUsername, section, onNavigate, termRef, onStartUpload, onUploadComplete, appSettings, onToggleAutoReconnect, onUpdateSettings, isSessionActive = true, connectionState, onReconnect, onCancelReconnect, onCloseSession, onNewSession, onDuplicateSession, onCloseOtherSessions, onNextSession, onPreviousSession, onEditConnection, onTerminalDimensionsChange, onTerminalBackgroundOutput }: ServerPanelProps) {
   const terminalHandleRef = useRef<TerminalHandle | null>(null)
   const setTerminalHandle = useCallback((handle: TerminalHandle | null) => {
     terminalHandleRef.current = handle
@@ -84,6 +82,7 @@ export default function ServerPanel({ sessionId, shell = 'posix', connHost, conn
   const activeSection: PanelSection = supportsSection(section, shell) ? section : 'dashboard'
   const isTerminalActive = isSessionActive && activeSection === 'terminal'
   const [mountedSections, setMountedSections] = useState<Set<PanelSection>>(() => new Set(['terminal', activeSection]))
+  const [jumpToPath, setJumpToPath] = useState<string | null>(null)
   const cdHereRef = useRef<string | null>(null)
   const fileBrowserRef = useRef<FileBrowserHandle | null>(null)
 
@@ -104,7 +103,7 @@ export default function ServerPanel({ sessionId, shell = 'posix', connHost, conn
   // FileBrowser 使用 jumpToPath 后将其清空
   useEffect(() => {
     if (jumpToPath && activeSection === 'files') {
-      const timer = setTimeout(() => setJumpToPath?.(null), 100)
+      const timer = setTimeout(() => setJumpToPath(null), 100)
       return () => clearTimeout(timer)
     }
   }, [jumpToPath, activeSection]) // eslint-disable-line
@@ -125,7 +124,7 @@ export default function ServerPanel({ sessionId, shell = 'posix', connHost, conn
   }, [activeSection, shell, isWindows])
 
   const handleInternalOpenFolder = (path: string) => {
-    setJumpToPath?.(path)
+    setJumpToPath(path)
     setActiveSection('files')
   }
 

@@ -1,3 +1,5 @@
+import type { PanelSection } from '../navigation'
+
 export type TerminalConnectionState =
   | { kind: 'connecting' }
   | { kind: 'connected' }
@@ -13,6 +15,10 @@ export interface TerminalDimensions {
 export interface TerminalSessionTabModel {
   id: string
   configId: string
+  section: PanelSection
+  alias?: string
+  ordinal: number
+  label: string
   name: string
   username: string
   host: string

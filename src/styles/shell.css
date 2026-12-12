@@ -573,7 +573,7 @@
   width: 96px;
 }
 
-.terminal-workspace:not(.terminal-mode) .terminal-strip-button {
+.terminal-workspace:not(.terminal-mode) .terminal-strip-button:not(.switcher) {
   width: 28px;
   height: 28px;
   flex-basis: 28px;
