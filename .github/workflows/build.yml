@@ -6,164 +6,136 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
   build:
+    needs: checks
     if: startsWith(github.ref, 'refs/tags/v')
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
         include:
           - platform: windows-latest
             target: x86_64-pc-windows-msvc
-            artifact_name: ohmypanel-windows
+            name: windows
           - platform: macos-latest
             target: x86_64-apple-darwin
-            artifact_name: ohmypanel-macos-intel
+            name: macos-x64
           - platform: macos-latest
             target: aarch64-apple-darwin
-            artifact_name: ohmypanel-macos-arm
+            name: macos-aarch64
           - platform: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            artifact_name: ohmypanel-linux
+            name: linux
     runs-on: ${{ matrix.platform }}
-    outputs:
-      version: ${{ steps.get_version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Get version from tag
-        id: get_version
-        shell: bash
-        run: echo "version=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
         with:
           node-version: '24'
-          cache: 'npm'
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+          cache: npm
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
-
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: src-tauri
-
-      - name: Setup sccache
-        uses: Mozilla-Actions/sccache-action@v0.0.9
-
+          key: ${{ matrix.target }}
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
       - name: Install Linux dependencies
-        if: matrix.platform == 'ubuntu-latest'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build Tauri app
-        uses: tauri-apps/tauri-action@v0.5
+      - run: npm ci
+      - name: Build and sign Tauri packages
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           RUSTC_WRAPPER: sccache
           SCCACHE_GHA_ENABLED: 'true'
+        run: npm run tauri -- build --ci --target ${{ matrix.target }} -- --locked
+      - uses: actions/upload-artifact@v6
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "OhMyPanel ${{ github.ref_name }}"
-          releaseBody: "See the assets to download this version and install."
-          releaseDraft: false
-          prerelease: false
-          args: --target ${{ matrix.target }}
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.artifact_name }}
+          name: ${{ matrix.name }}
+          if-no-files-found: error
+          compression-level: 0
           path: |
-            src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
-            src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
-            src-tauri/target/${{ matrix.target }}/release/bundle/archive/*.zip
-            src-tauri/target/${{ matrix.target }}/release/bundle/archive/*.app.tar.gz
+            src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi*
+            src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe*
+            src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz*
             src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
-            src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb
-            src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage
+            src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb*
+            src-tauri/target/${{ matrix.target }}/release/bundle/rpm/*.rpm*
+            src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage*
 
-  generate-updater-json:
+  publish:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    concurrency: publish-release
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Validate signed updater metadata
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          path: artifacts
+      - name: Verify signed packages and generate updater metadata
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y minisign
+          python3 .github/release.py
+          (cd release && sha256sum --check SHA256SUMS)
+      - name: Publish the complete release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          mkdir -p updater-publish release-signatures
-          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --output updater-publish/update.json
-          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.sig' --dir release-signatures
-          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets > release-assets.json
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-
-          tag = os.environ["RELEASE_TAG"]
-          version = tag.removeprefix("v")
-          release_url = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}/"
-          manifest = json.loads(Path("updater-publish/update.json").read_text(encoding="utf-8"))
-          details = json.loads(Path("release-assets.json").read_text(encoding="utf-8"))
-          assets = {asset["name"] for asset in details["assets"] if asset["size"] > 0}
-          platform_files = {
-              "windows-x86_64-msi": f"OhMyPanel_{version}_x64_en-US.msi",
-              "windows-x86_64-nsis": f"OhMyPanel_{version}_x64-setup.exe",
-              "darwin-x86_64-app": "OhMyPanel_x64.app.tar.gz",
-              "darwin-aarch64-app": "OhMyPanel_aarch64.app.tar.gz",
-              "linux-x86_64-appimage": f"OhMyPanel_{version}_amd64.AppImage",
-              "linux-x86_64-deb": f"OhMyPanel_{version}_amd64.deb",
-              "linux-x86_64-rpm": f"OhMyPanel-{version}-1.x86_64.rpm",
-          }
-          platform_files.update({
-              "windows-x86_64": platform_files["windows-x86_64-msi"],
-              "darwin-x86_64": platform_files["darwin-x86_64-app"],
-              "darwin-aarch64": platform_files["darwin-aarch64-app"],
-              "linux-x86_64": platform_files["linux-x86_64-appimage"],
-          })
-          if manifest["version"] != version:
-              raise SystemExit(f'Unexpected updater version: {manifest["version"]}')
-          expected_installers = {f"OhMyPanel_{version}_{arch}.dmg" for arch in ("x64", "aarch64")}
-          missing = expected_installers - assets
-          if missing:
-              raise SystemExit(f"Missing macOS installers: {sorted(missing)}")
-          for platform, package in platform_files.items():
-              sig_name = f"{package}.sig"
-              if package not in assets or sig_name not in assets:
-                  raise SystemExit(f"Missing package or signature: {platform}")
-              expected = Path("release-signatures", sig_name).read_text(encoding="utf-8").strip()
-              entry = manifest["platforms"].get(platform, {})
-              if entry.get("url") != release_url + package or not expected or entry.get("signature", "").strip() != expected:
-                  raise SystemExit(f"Invalid download URL or signature: {platform}")
-          print(f"Verified {len(platform_files)} signed updater entries for {tag}")
-          PY
-
-      - name: Deploy update.json to gh-pages
-        uses: peaceiris/actions-gh-pages@v4
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: updater-publish
-          publish_branch: gh-pages
-          keep_files: true
-          destination_dir: .
-          force_copy: false
-        if: startsWith(github.ref, 'refs/tags/v')
-
+          tag="$GITHUB_REF_NAME"
+          latest=$(gh release view --json tagName --jq .tagName)
+          if [[ "$(printf '%s\n' "$tag" "$latest" | sort -V | tail -1)" != "$tag" ]]; then
+            echo "Refusing to supersede $latest with $tag"
+            exit 1
+          fi
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --verify-tag --draft --title "OhMyPanel $tag" --notes-file release-notes.md
+          fi
+          if [[ "$(gh release view "$tag" --json isDraft --jq .isDraft)" == true ]]; then
+            gh release upload "$tag" release/* --clobber
+            id=$(gh release view "$tag" --json databaseId --jq .databaseId)
+            gh api "repos/$GITHUB_REPOSITORY/releases/$id" > release-assets.json
+            python3 .github/release.py --verify-upload
+            gh release edit "$tag" --draft=false --latest
+          else
+            gh release download "$tag" --pattern latest.json --output release/latest.json --clobber
+            gh release download "$tag" --pattern SHA256SUMS --output release/SHA256SUMS --clobber
+            (cd release && sha256sum --check SHA256SUMS)
+          fi
+      - name: Update the desktop update feed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          endpoint="repos/$GITHUB_REPOSITORY/contents/update.json"
+          sha=$(gh api "$endpoint?ref=gh-pages" --jq .sha)
+          if [[ "$(git hash-object release/latest.json)" != "$sha" ]]; then
+            gh api --method PUT "$endpoint" -f branch=gh-pages -f sha="$sha" \
+              -f message="Publish updater metadata for $GITHUB_REF_NAME" \
+              -f content="$(base64 -w0 release/latest.json)" --silent
+          fi
+          test "$(gh api "$endpoint?ref=gh-pages" --jq .sha)" = "$(git hash-object release/latest.json)"

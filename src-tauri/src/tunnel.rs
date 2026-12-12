@@ -347,7 +347,7 @@ impl TunnelManager {
     ) -> Result<(), String> {
         // 请求服务器监听远程端口
         let handle = session.handle.clone();
-        let mut handle_guard = handle.lock().await;
+        let handle_guard = handle.lock().await;
         let mut bound_port = handle_guard
             .tcpip_forward(&config.remote_host, config.remote_port as u32)
             .await

@@ -184,8 +184,13 @@ function App() {
   }
 
   const handleDisconnectAction = (tabId: string) => {
-    if (closeTabOnDisconnectRef.current && !pendingWork.current.get(tabId)?.size) removeSession(tabId)
-    else markDisconnected(tabId)
+    if (closeTabOnDisconnectRef.current && !pendingWork.current.get(tabId)?.size) {
+      const current = sessionsRef.current.find(session => session.tabId === tabId)
+      if (current?.sessionId && !manualDisconnectSessionsRef.current.has(current.sessionId)) {
+        void invoke('ssh_disconnect', { sessionId: current.sessionId }).catch(() => {})
+      }
+      removeSession(tabId)
+    } else markDisconnected(tabId)
   }
 
   const removeSession = (tabId: string) => {
@@ -303,34 +308,24 @@ function App() {
   useEffect(() => {
     const handleDisconnectRequest = (e: Event) => {
       const configId = (e as CustomEvent).detail?.configId
-      const matching = sessionsRef.current.filter(session => session.configId === configId)
-      const matchingSessions = matching.filter(session => session.tabId === activeTabIdRef.current)
-      if (!matchingSessions.length && matching.length) matchingSessions.push(matching[0])
-      for (const session of matchingSessions) {
-        clearReconnectState(session.tabId)
-        connectingTabIdsRef.current.delete(session.tabId)
-        setConnectingTabIds(previous => {
-          const next = new Set(previous)
-          next.delete(session.tabId)
-          return next
-        })
-        if (!session.sessionId) {
-          handleDisconnectAction(session.tabId)
-          continue
-        }
-        manualDisconnectSessionsRef.current.add(session.sessionId)
-        Promise.race([
-          invoke('ssh_disconnect', { sessionId: session.sessionId }).catch(() => {}),
-          new Promise<void>(resolve => setTimeout(resolve, 3000)),
-        ]).then(() => {
-          if (sessionsRef.current.some(item => item.tabId === session.tabId && item.sessionId === session.sessionId)) handleDisconnectAction(session.tabId)
-          setTimeout(() => manualDisconnectSessionsRef.current.delete(session.sessionId!), 10_000)
-        })
-      }
+      const matching = sessionsRef.current.filter(session => session.configId === configId && connectedTabIds.has(session.tabId))
+      const session = matching.find(item => item.tabId === activeTabIdRef.current) ?? matching[0]
+      if (!session?.sessionId || manualDisconnectSessionsRef.current.has(session.sessionId)) return
+      if (pendingWork.current.get(session.tabId)?.size && !window.confirm(t('terminal.tabs.pendingWork', { name: session.alias || session.name }))) return
+      const sid = session.sessionId
+      clearReconnectState(session.tabId)
+      manualDisconnectSessionsRef.current.add(sid)
+      Promise.race([
+        invoke('ssh_disconnect', { sessionId: sid }).catch(() => {}),
+        new Promise<void>(resolve => setTimeout(resolve, 3000)),
+      ]).then(() => {
+        if (sessionsRef.current.some(item => item.tabId === session.tabId && item.sessionId === sid)) handleDisconnectAction(session.tabId)
+        setTimeout(() => manualDisconnectSessionsRef.current.delete(sid), 10_000)
+      })
     }
     window.addEventListener('sidebar-disconnect', handleDisconnectRequest)
     return () => window.removeEventListener('sidebar-disconnect', handleDisconnectRequest)
-  }, [])
+  }, [connectedTabIds, t])
 
   const handleCreateConnection = async (data: ConnectionDraft) => {
   // 保存新连接
@@ -462,7 +457,8 @@ function App() {
           return
         }
         clearReconnectState(session.tabId)
-        setSessions(prev => prev.map(item => item.tabId === session.tabId ? { ...item, shell } : item))
+        sessionsRef.current = sessionsRef.current.map(item => item.tabId === session.tabId ? { ...item, shell } : item)
+        setSessions(sessionsRef.current)
         setConnectedTabIds(prev => new Set(prev).add(session.tabId))
         showToast(`[${session.name}] ${t('common.reconnectSuccess', { attempt })}`)
       } catch {
@@ -621,7 +617,7 @@ function App() {
             if (!connectingTabIdsRef.current.has(tabId)) return
             const verification = parseHostKeyVerification(error)
             if (!verification || hostKeyUpdates >= 2) throw error
-            const fingerprint = `SHA256:${verification.fingerprint}`
+            const fingerprint = verification.fingerprint
             let approved = false
             if (verification.kind === 'unknown') {
               approved = window.confirm([
@@ -633,9 +629,7 @@ function App() {
                 'Trust this host key and continue?',
               ].join('\n'))
             } else {
-              const expected = verification.expectedFingerprint
-                ? `SHA256:${verification.expectedFingerprint}`
-                : 'unknown'
+              const expected = verification.expectedFingerprint ?? 'unknown'
               const typed = window.prompt([
                 `WARNING: The SSH host key for ${verification.host}:${verification.port} has changed.`,
                 `Previously trusted: ${expected}`,
@@ -726,7 +720,8 @@ function App() {
   }
 
   const handleSidebarConnect = (conn: SidebarConnection) => {
-    const reusable = sessionsRef.current.find(session => session.configId === conn.id && !connectedTabIds.has(session.tabId) && !connectingTabIdsRef.current.has(session.tabId))
+    const idle = sessionsRef.current.filter(session => session.configId === conn.id && ['disconnected', 'authentication-failed'].includes(getConnectionState(session.tabId).kind))
+    const reusable = idle.find(session => session.tabId === activeTabIdRef.current) ?? idle[0]
     void handleDirectConnect(conn, reusable?.tabId)
   }
 
@@ -907,8 +902,9 @@ function App() {
   ) : undefined
 
   const terminalOwnsConnectionStatus = activePanelSection === 'terminal' && activeSession !== null
-  const connectedServerIds = Array.from(new Set(sessions.filter(session => connectedTabIds.has(session.tabId)).map(session => session.configId)))
-  const connectingServerIds = Array.from(new Set(sessions.filter(session => connectingTabIds.has(session.tabId) || reconnectingSessions.has(session.tabId)).map(session => session.configId)))
+  const visibleConnections = sessions.filter(session => session.configId !== activeSession?.configId || session.tabId === activeTabId)
+  const connectedServerIds = Array.from(new Set(visibleConnections.filter(session => connectedTabIds.has(session.tabId)).map(session => session.configId)))
+  const connectingServerIds = Array.from(new Set(visibleConnections.filter(session => connectingTabIds.has(session.tabId) || reconnectingSessions.has(session.tabId)).map(session => session.configId)))
   const showTopBar = Boolean(
     error ||
     updateStatus.phase === 'ready' ||

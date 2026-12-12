@@ -120,7 +120,8 @@ export default function UploadPanel({ ref, sessionId, isWindows, workers, onPend
           const first = items[0]
           const total = items.reduce((sum, item) => sum + item.file.size, 0)
           const dir = first.remotePath.slice(0, first.remotePath.lastIndexOf('/'))
-          const tempPath = dir + '/.ohmypanel-' + crypto.randomUUID() + '.part'
+          const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
+          const tempPath = dir + '/.ohmypanel-' + id + '.part'
           const batch = items.length > 1
           let credited = 0
           let finished = false

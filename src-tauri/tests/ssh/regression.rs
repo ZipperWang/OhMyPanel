@@ -5,10 +5,6 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 use tauri::Listener;
 
-#[cfg(target_env = "msvc")]
-#[link(name = "resource", kind = "static", modifiers = "-bundle")]
-extern "C" {}
-
 #[test]
 fn quotes_remote_paths_and_parses_real_progress_lines() {
     assert_eq!(shell_arg("/tmp/it's here"), "'/tmp/it'\\''s here'");

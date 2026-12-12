@@ -21,50 +21,32 @@
 
 [English](README.md) | [📥 下载软件](https://github.com/ZipperWang/OhMyPanel/releases)
 
-OhMyPanel — 免费开源，下一代 Linux 服务器管理面板软件。
+OhMyPanel 是一款开源桌面客户端，用 SSH 和 SFTP 管理 Linux 及 Windows OpenSSH 服务器。无需额外部署面板服务或开放面板端口。管理操作使用登录账户的权限，防火墙、软件安装和服务控制等操作会修改远端配置。
 
-传统 Linux/VPS 管理面板频繁曝出安全漏洞，令服务器管理员苦不堪言。
+## 快速开始
 
-**OhMyPanel 为此而生。**
+1. 从[最新发布](https://github.com/ZipperWang/OhMyPanel/releases/latest)下载对应平台的安装包。
+2. 新建连接并填写主机、端口、用户名和认证方式。首次连接时请通过独立渠道核对 SSH 主机指纹。Linux 密码登录成功后，客户端会尝试为该账户配置应用管理的 SSH 密钥。
+3. 点击侧栏的「终端」或「文件」。每个标签独立保留所在页面、终端内容和上传队列。
 
-> 🛡️ **零服务端代码** — 所有操作均通过本地 SSH 命令完成，服务器上**不安装**任何面板代码，**不暴露**多余端口，从根源消除面板自身的安全风险。
+| 桌面平台 | 发布的安装包 |
+|---|---|
+| Windows 10 / 11 x64 | EXE 或 MSI |
+| macOS Intel / Apple Silicon | 对应 x64 或 aarch64 的 DMG |
+| Linux x64 | AppImage、DEB 或 RPM |
 
-基于 Tauri 2 + React 构建的轻量跨平台桌面应用，以单一原生客户端统一管理：
+每个版本的 `SHA256SUMS` 列出安装包的 SHA-256 校验值。自动更新包使用应用内置公钥验证签名。详见[版本说明](CHANGELOG.md)。
 
-- 🔌 SSH 终端 & 📁 SFTP 文件管理
-- 🌐 Nginx / ️ MySQL/MariaDB / ️ PHP / ⚡ Redis / 🐳 Docker
-- ️ 防火墙 / 🔒 免费 SSL 证书
+## 多会话操作
 
-安装包最小仅 **6 MB** 起，灵活小巧！彻底取代传统浏览器面板。
-
-使用过程中如有任何建议或意见，欢迎前往 [GitHub Discussions](https://github.com/ZipperWang/OhMyPanel/discussions) 交流反馈。
-
-## 💡 为什么选择 OhMyPanel？
-
-| 维度 | 传统 Web 面板 ❌ | OhMyPanel ✅ |
-|------|------------------|-------------|
-| 部署方式 | 在服务器上安装运行面板代码，占用资源 | 完全在您的桌面端运行，不在服务器上安装 |
-| 端口暴露 | 向互联网开放 8888/8080 端口 | 仅使用您已有的 SSH 端口 |
-| 攻击面 | 面板本身成为首要攻击目标 | 服务器保持您原始的配置不变 |
-| 安全风险 | 面板以 root 运行，漏洞 = 服务器完全沦陷 | 不介入服务器，无此风险 |
-| 卸载方式 | 需 SSH 进服务器执行卸载脚本，残留难清理 | 关闭应用即可，零残留 |
-| 安全指数 | ⭐⭐ | ⭐⭐⭐⭐⭐ |
-
-##  系统要求
-
-| 平台 | 版本 |
-|------|------|
-| Windows | 10/11 (64-bit) |
-| macOS | 12+ (Intel / Apple Silicon) |
-| Linux | x64 / arm64 (AppImage) |
-
-## 📦 安装包大小
-
-| 平台 | 大小 |
-|------|------|
-| Windows | ~6 MB |
-| macOS | ~6 MB |
-| Linux | ~6 MB |
+| 操作 | 方式 |
+|---|---|
+| 同一服务器再开一个终端 | 点击标签旁的 `＋` 或按 `Ctrl+Shift+T` |
+| 切换会话 | `Ctrl+Tab`、`Ctrl+Shift+Tab` 或 `Ctrl+PageUp / PageDown` |
+| 按名称、用户名或地址搜索 | `Ctrl+Shift+K`，用方向键选择，回车打开 |
+| 改标签名 | 双击或右键标签，回车确认，Esc 取消。清空名称可恢复默认名 |
+| 直接回到终端 | 点击非终端标签右侧的终端图标 |
+| 关闭当前终端 | `Ctrl+Shift+W` 或鼠标中键点击标签。关闭后返回上次使用的会话 |
 
 ## 📥 下载软件
 
@@ -175,7 +157,7 @@ OhMyPanel — 免费开源，下一代 Linux 服务器管理面板软件。
 - 🗂️ 文件缓存管理
 
 ### 🌍 多语言支持
-- 🌐 英文与简体中文
+- 🌐 简体中文、繁体中文、英文、日文、韩文、德文、法文、葡萄牙文、俄文和阿拉伯文
 - 💾 语言偏好本地持久化
 - 🔄 应用内语言切换器
 
@@ -195,21 +177,35 @@ OhMyPanel — 免费开源，下一代 Linux 服务器管理面板软件。
 ## 🚀 开发
 
 ### 📋 环境要求
-- [Node.js](https://nodejs.org/)（v18+）
-- [Rust](https://www.rust-lang.org/tools/install)
+- [Node.js](https://nodejs.org/)（CI 使用 Node.js 24）
+- [Rust](https://www.rust-lang.org/tools/install) 1.94+
 - [Tauri](https://v2.tauri.app/start/prerequisites/) 所需的系统依赖
 
 ### 🏃 启动
 
 ```bash
 # 安装依赖
-npm install
+npm ci
 
 # 启动开发服务
 npm run tauri dev
 
 # 生产环境构建
 npm run tauri build
+```
+
+### 本地检查
+
+```bash
+npm test
+npm run build
+cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets
+```
+
+GitHub CI 还会用 Python 3.12 和 AsyncSSH 在回环地址启动临时 SSH/SFTP 服务。安装 [uv](https://docs.astral.sh/uv/) 后可运行同一组测试。
+
+```bash
+uv run --isolated --with asyncssh==2.24.2 cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets -- --include-ignored
 ```
 
 ##  许可证

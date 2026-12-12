@@ -21,52 +21,32 @@
 
 [中文文档](README.zh-CN.md) | [ Download](https://github.com/ZipperWang/OhMyPanel/releases)
 
-OhMyPanel — Free and open-source, the next-generation Linux server management panel.
+OhMyPanel is an open-source desktop client for Linux and Windows OpenSSH servers. It uses SSH and SFTP with your account's permissions. The client needs no separate panel service or management port. Operations such as installing software, changing a firewall or managing services affect the remote system.
 
-OhMyPanel 是一款开源的Linux服务器管理面板桌面端软件，所有操作通过本地 SSH 完成、服务器上零安装零残留，从根本上消除了传统web面板的安全风险。
+## Quick start
 
-Traditional Linux/VPS control panels frequently suffer from security vulnerabilities, causing endless headaches for server administrators.
+1. Choose the installer for your desktop from the [latest release](https://github.com/ZipperWang/OhMyPanel/releases/latest).
+2. Add a connection with the host, port, username and authentication method. Verify the SSH host fingerprint through an independent channel on first use. After a successful password login on Linux, the client attempts to provision an app-managed SSH key for that account.
+3. Open Terminal or Files in the sidebar. Each session keeps its own panel, terminal output and upload queue.
 
-**OhMyPanel was built to solve this once and for all.**
+| Desktop platform | Installers |
+|---|---|
+| Windows 10 / 11 x64 | EXE or MSI |
+| macOS Intel / Apple Silicon | x64 or aarch64 DMG |
+| Linux x64 | AppImage, DEB or RPM |
 
-> 🛡️ **Zero server-side code** — All operations are performed via SSH commands from your local machine. **No** panel code installed on the server, **no** extra ports exposed, eliminating the panel's own security risks at the root.
+The `SHA256SUMS` file lists the SHA-256 checksums for each release. The updater verifies packages using the public key bundled with the app. See the [changelog](CHANGELOG.md).
 
-A lightweight cross-platform desktop app built with Tauri 2 + React, providing a single native client to manage:
+## Working with sessions
 
-- 🔌 SSH Terminal & 📁 SFTP File Management
-- 🌐 Nginx / ️ MySQL/MariaDB / ️ PHP /  Redis / 🐳 Docker
-- ️ Firewall / 🔒 Free SSL Certificates
-
-Installer as small as **6 MB** — lightweight and flexible! Completely replacing traditional browser-based panels.
-
-If you have any suggestions or feedback, feel free to share them in [GitHub Discussions](https://github.com/ZipperWang/OhMyPanel/discussions).
-
-## 💡 Why OhMyPanel?
-
-| Dimension | Traditional Web Panel ❌ | OhMyPanel ✅ |
-|-----------|--------------------------|-------------|
-| Deployment | Installs and runs panel code on the server, consuming resources | Runs entirely on your desktop, nothing installed on the server |
-| Port Exposure | Opens ports 8888/8080 to the internet | Only your existing SSH port is used |
-| Attack Surface | Panel itself becomes the #1 attack target | Server stays exactly as you configured it |
-| Security Risk | Panel runs as root, vulnerabilities = full server compromise | Does not intervene with the server, no such risk |
-| Uninstall | Requires SSH into server to run uninstall script, hard to clean up | Just close the app, zero residue |
-| Security Index | ⭐⭐ | ⭐⭐⭐⭐⭐ |
-
-##  System Requirements
-
-| Platform | Version |
-|----------|--------|
-| Windows | 10/11 (64-bit) |
-| macOS | 12+ (Intel / Apple Silicon) |
-| Linux | x64 / arm64 (AppImage) |
-
-## 📦 Installer Size
-
-| Platform | Size |
-|----------|------|
-| Windows | 6 MB + |
-| macOS | 6 MB +|
-| Linux | 6 MB + |
+| Action | Control |
+|---|---|
+| Open another terminal on the same server | Click `＋` or press `Ctrl+Shift+T` |
+| Switch sessions | `Ctrl+Tab`, `Ctrl+Shift+Tab` or `Ctrl+PageUp / PageDown` |
+| Find sessions by name, username or host | `Ctrl+Shift+K`, then arrow keys and Enter |
+| Rename a tab | Double-click or right-click the tab. Enter applies the name, Esc cancels, and a blank name restores the default |
+| Go directly to a shell | Click the terminal icon on a tab displaying another panel |
+| Close the current terminal | `Ctrl+Shift+W` or middle-click its tab. The previously used session becomes active |
 
 ## 📥 Download
 
@@ -177,7 +157,7 @@ If you have any suggestions or feedback, feel free to share them in [GitHub Disc
 - 🗂️ File cache management
 
 ### 🌍 Internationalization
-- 🌐 English and Simplified Chinese support
+- 🌐 English, Simplified and Traditional Chinese, Japanese, Korean, German, French, Portuguese, Russian and Arabic
 - 💾 Language preference persisted locally
 -  In-app language switcher
 
@@ -197,21 +177,35 @@ If you have any suggestions or feedback, feel free to share them in [GitHub Disc
 ## 🚀 Development
 
 ### 📋 Prerequisites
-- [Node.js](https://nodejs.org/) (v18+)
-- [Rust](https://www.rust-lang.org/tools/install)
+- [Node.js](https://nodejs.org/) (CI uses Node.js 24)
+- [Rust](https://www.rust-lang.org/tools/install) 1.94+
 - System dependencies required by [Tauri](https://v2.tauri.app/start/prerequisites/)
 
 ### 🏃 Setup
 
 ```bash
 # Install dependencies
-npm install
+npm ci
 
 # Start development server
 npm run tauri dev
 
 # Build for production
 npm run tauri build
+```
+
+### Local checks
+
+```bash
+npm test
+npm run build
+cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets
+```
+
+GitHub CI also runs an isolated SSH/SFTP server on loopback with Python 3.12 and AsyncSSH. To include the same tests locally, install [uv](https://docs.astral.sh/uv/) and run the following command.
+
+```bash
+uv run --isolated --with asyncssh==2.24.2 cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets -- --include-ignored
 ```
 
 ##  License

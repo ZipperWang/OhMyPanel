@@ -111,12 +111,13 @@ impl Handler for SshHandler {
 
     async fn check_server_key(
         &mut self,
-        server_public_key: &PublicKey,
+        presented_key: &russh::keys::PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
+        let server_public_key = presented_key.public_key();
         let accepted = self
             .expected_host_key
             .as_ref()
-            .is_some_and(|expected| expected == server_public_key);
+            .is_some_and(|expected| expected == &server_public_key);
         let mut state = self.host_key_check.lock().unwrap();
         state.presented = Some(PresentedHostKey {
             algorithm: server_public_key.algorithm().as_str().to_string(),
@@ -1072,8 +1073,8 @@ mod tests {
             expected_host_key: Some(trusted.clone()),
             host_key_check: check.clone(),
         };
-        assert!(handler.check_server_key(&trusted).await.unwrap());
-        assert!(!handler.check_server_key(&changed).await.unwrap());
+        assert!(handler.check_server_key(&trusted.clone().into()).await.unwrap());
+        assert!(!handler.check_server_key(&changed.clone().into()).await.unwrap());
         let error = host_key_verification_error("host", 22, Some(&trusted), &check).unwrap();
         assert!(error.contains("\"kind\":\"changed\""));
         assert!(error.contains(&changed.fingerprint(Default::default()).to_string()));
@@ -1088,7 +1089,7 @@ mod tests {
             expected_host_key: None,
             host_key_check: check.clone(),
         };
-        assert!(!handler.check_server_key(&presented).await.unwrap());
+        assert!(!handler.check_server_key(&presented.clone().into()).await.unwrap());
         let error = host_key_verification_error("host", 22, None, &check).unwrap();
         assert!(error.contains("\"kind\":\"unknown\""));
         assert!(error.contains(&presented.fingerprint(Default::default()).to_string()));
@@ -1098,7 +1099,6 @@ mod tests {
 
     #[test]
     fn parse_curl_progress_percentage() {
-        // ponytail：此函数仅处理简单的 'N%' 模式；类似 '#=#=#' 的前缀已在上游通过 split('\r') 去除
         assert_eq!(parse_curl_progress("45.2%"), Some(45.2));
         assert_eq!(parse_curl_progress("100%"), Some(100.0));
         assert_eq!(parse_curl_progress("0.5%"), Some(0.5));
