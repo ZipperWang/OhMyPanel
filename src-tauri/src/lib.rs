@@ -20,7 +20,22 @@ type DbPool = std::sync::Mutex<SqliteConn>;
 // ===== App Entry =====
 
 pub fn run() {
+    let db = db::init_db().expect("Failed to initialize database");
+    let mut context = tauri::generate_context!();
+    if cfg!(windows) {
+        if let Some(window) = context.config_mut().app.windows.iter_mut().find(|w| w.label == "main") {
+            let dark = config::SettingsManager::load(&db.lock().unwrap()).theme == "dark";
+            window.theme = Some(if dark { tauri::Theme::Dark } else { tauri::Theme::Light });
+            window.background_color = Some(if dark {
+                tauri::window::Color(16, 19, 26, 255)
+            } else {
+                tauri::window::Color(246, 247, 250, 255)
+            });
+        }
+    }
+
     tauri::Builder::default()
+        .manage(db)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -45,10 +60,6 @@ pub fn run() {
 
             let tunnel_mgr = Arc::new(AsyncMutex::new(TunnelManager::new()));
             app.manage(tunnel_mgr);
-
-            // 初始化 SQLite 数据库
-            let db = db::init_db().expect("Failed to initialize database");
-            app.manage(db);
 
             Ok(())
         })
@@ -148,6 +159,6 @@ pub fn run() {
             // 端口管理
             commands::port::port_list, commands::port::port_query, commands::port::port_kill,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running tauri application");
 }

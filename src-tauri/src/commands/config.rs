@@ -113,7 +113,13 @@ pub fn settings_load(db: tauri::State<'_, DbPool>) -> Settings {
 }
 
 #[tauri::command]
-pub fn settings_save(db: tauri::State<'_, DbPool>, settings: Settings) -> Result<(), String> {
+pub fn settings_save(window: tauri::Window, db: tauri::State<'_, DbPool>, settings: Settings) -> Result<(), String> {
+    if cfg!(windows) {
+        let theme = if settings.theme == "dark" { tauri::Theme::Dark } else { tauri::Theme::Light };
+        if let Err(error) = window.set_theme(Some(theme)) {
+            log::warn!("Failed to update window theme: {error}");
+        }
+    }
     let conn = db.lock().unwrap();
     SettingsManager::save(&conn, &settings)
 }

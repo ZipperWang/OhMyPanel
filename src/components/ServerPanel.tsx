@@ -248,6 +248,7 @@ export default function ServerPanel({ sessionId, shell = 'posix', connHost, conn
           <Terminal
             ref={setTerminalHandle}
             sessionId={sessionId}
+            theme={appSettings?.theme === 'dark' ? 'dark' : 'light'}
             isActive={isTerminalActive}
             connectionState={connectionState}
             connectionLabel={connectionLabel}

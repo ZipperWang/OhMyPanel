@@ -1,5 +1,19 @@
 # OhMyPanel 更新记录
 
+## v1.0.28
+
+### 界面与终端
+
+- Windows 标题栏随客户端切换深浅色。重新打开应用时，标题栏直接使用上次保存的主题。
+- 浅色模式下，终端使用白底深色文字，重新调整命令输出、光标、选区和搜索高亮的配色。标签栏、状态栏、右键菜单和连接提示也随主题切换。
+- 切换主题时直接更新已打开的终端，保留当前连接、屏幕内容和滚动记录。
+
+### Downloads
+
+- Windows x64 — EXE or MSI
+- macOS — x64 DMG for Intel, aarch64 DMG for Apple Silicon
+- Linux x64 — AppImage, DEB or RPM
+
 ## v1.0.27
 
 ### 服务器与会话

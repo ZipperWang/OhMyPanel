@@ -5,7 +5,6 @@ import TerminalContextMenu from './TerminalContextMenu'
 import Icon from '../icons'
 import { matchesConnection } from '../navigation'
 import './TerminalTabStrip.css'
-import { terminalCssVariables } from './terminalTheme'
 import type { TerminalSavedConnection, TerminalSessionTabModel } from './types'
 
 interface TerminalTabStripProps {
@@ -155,7 +154,7 @@ export default function TerminalTabStrip({ sessions, connections, activeId, comm
   }, [menuOpen, highlight, resultCount])
 
   return (
-    <div className={'terminal-tab-strip' + (overflow ? ' overflowing' : '')} style={terminalCssVariables} ref={stripRef}>
+    <div className={'terminal-tab-strip' + (overflow ? ' overflowing' : '')} ref={stripRef}>
       <button className={'terminal-strip-button servers' + (!activeId ? ' active' : '')} onClick={onHome}
         aria-pressed={!activeId} title={t('terminal.tabs.savedServers')} aria-label={t('terminal.tabs.savedServers')}>
         <Icon name="server" size={17} />

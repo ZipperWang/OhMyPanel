@@ -17,11 +17,12 @@ import Icon from '../icons'
 import { getPasteGuard, type TerminalAction } from './terminalActions'
 import { isTerminalSnippetCommand } from './terminalSnippetStore'
 import { subscribeTerminalOutput } from './terminalOutputBroker'
-import { ompTerminalTheme, terminalCssVariables, terminalSearchDecorations } from './terminalTheme'
+import { terminalThemes, terminalSearchDecorations } from './terminalTheme'
 import type { TerminalConnectionState, TerminalDimensions } from './types'
 
 interface TerminalViewportProps {
   sessionId: string | null
+  theme?: 'light' | 'dark'
   isActive?: boolean
   connectionState?: TerminalConnectionState
   connectionLabel?: string
@@ -80,6 +81,7 @@ function openWebLink(uri: string): void {
 
 export default forwardRef<TerminalHandle, TerminalViewportProps>(function TerminalViewport({
   sessionId,
+  theme = 'light',
   isActive = false,
   connectionState = DEFAULT_CONNECTION_STATE,
   connectionLabel = '',
@@ -97,6 +99,8 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
   onBackgroundOutput,
 }, ref) {
   const { t } = useTranslation()
+  const palette = terminalThemes[theme]
+  const decorations = terminalSearchDecorations[theme]
   const windowRef = useRef<HTMLDivElement>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
   const hostRef = useRef<HTMLDivElement>(null)
@@ -414,7 +418,8 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
       scrollOnUserInput: true,
       overviewRuler: { width: 6 },
       rightClickSelectsWord: false,
-      theme: ompTerminalTheme,
+      theme: palette,
+      minimumContrastRatio: 4.5,
       allowTransparency: false,
       linkHandler: {
         activate: (_event, uri) => openWebLink(uri),
@@ -473,6 +478,12 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
     }
   }, [fitTerminal, syncPtySize])
 
+  useLayoutEffect(() => {
+    if (!termRef.current) return
+    termRef.current.options.theme = palette
+    searchAddonRef.current?.clearDecorations()
+  }, [palette])
+
   useEffect(() => {
     if (!sessionId) return
     return subscribeTerminalOutput(sessionId, data => {
@@ -530,14 +541,14 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
         caseSensitive: searchCaseSensitive,
         regex: searchRegex,
         incremental: true,
-        decorations: terminalSearchDecorations,
+        decorations,
       })
     } catch {
       addon.clearDecorations()
       setInvalidRegex(true)
       setSearchResult({ resultIndex: -1, resultCount: 0 })
     }
-  }, [searchCaseSensitive, searchOpen, searchQuery, searchRegex])
+  }, [decorations, searchCaseSensitive, searchOpen, searchQuery, searchRegex])
 
   useEffect(() => {
     const previous = previousKindRef.current
@@ -580,14 +591,14 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
       const options = {
         caseSensitive: searchCaseSensitive,
         regex: searchRegex,
-        decorations: terminalSearchDecorations,
+        decorations,
       }
       if (direction === 'next') searchAddonRef.current?.findNext(searchQuery, options)
       else searchAddonRef.current?.findPrevious(searchQuery, options)
     } catch {
       setInvalidRegex(true)
     }
-  }, [invalidRegex, searchCaseSensitive, searchQuery, searchRegex])
+  }, [decorations, invalidRegex, searchCaseSensitive, searchQuery, searchRegex])
 
   const actions = useMemo<TerminalAction[]>(() => [
     { id: 'new-session', label: t('terminal.actions.newSession'), disabled: !onNewSession, restoreTerminalFocus: false, run: () => onNewSession?.() },
@@ -650,7 +661,7 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
     <div
       ref={windowRef}
       className="terminal-window"
-      style={terminalCssVariables}
+      style={{ backgroundColor: palette.background }}
       onMouseDown={() => setContextMenu(null)}
       onMouseDownCapture={event => {
         if (event.button === 2 && hostRef.current?.contains(event.target as Node)) {

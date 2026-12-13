@@ -7,20 +7,15 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--terminal-window-border);
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
-  background: var(--terminal-canvas);
-  box-shadow: var(--terminal-window-shadow);
+  box-shadow: var(--shadow-lg);
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
-.terminal-workspace.terminal-mode .terminal-window {
-  box-shadow: var(--terminal-window-shadow);
-}
-
 .terminal-window:focus-within {
-  border-color: rgba(37, 99, 235, 0.78);
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.16), 0 10px 32px rgba(0, 0, 0, 0.22);
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring), var(--shadow-lg);
 }
 
 .terminal-workspace:fullscreen .terminal-tab-strip {
@@ -45,9 +40,9 @@
   flex: 0 0 31px;
   padding: 0 8px;
   gap: 8px;
-  background: var(--terminal-tabbar);
-  border-top: 1px solid var(--terminal-border);
-  color: var(--terminal-muted);
+  background: var(--bg-sidebar);
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -66,8 +61,8 @@
 }
 
 .terminal-statusbar button:hover:not(:disabled) {
-  background: var(--terminal-tab-hover);
-  color: var(--terminal-text);
+  background: var(--bg-hover);
+  color: var(--text-strong);
 }
 
 .terminal-statusbar button:disabled {
@@ -84,7 +79,7 @@
 
 .terminal-status-link bdi {
   font-family: var(--font-mono);
-  color: var(--terminal-text);
+  color: var(--text-strong);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -95,7 +90,7 @@
 }
 
 .terminal-font-tools {
-  border-inline: 1px solid var(--terminal-border);
+  border-inline: 1px solid var(--border);
   padding: 0 5px;
 }
 
@@ -109,14 +104,12 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--terminal-canvas);
 }
 
 .terminal-host-padding {
   position: absolute;
   inset: 0;
   padding: 11px 13px;
-  background: var(--terminal-canvas);
 }
 
 .terminal-host {
@@ -129,8 +122,8 @@
 }
 
 .terminal-host .xterm-viewport {
-  background-color: var(--terminal-canvas) !important;
-  scrollbar-color: #454b55 transparent;
+  background-color: transparent !important;
+  scrollbar-color: color-mix(in srgb, var(--text-muted) 38%, transparent) transparent;
   scrollbar-width: thin;
 }
 
@@ -144,11 +137,11 @@
 
 .terminal-host .xterm-viewport::-webkit-scrollbar-thumb {
   border-radius: 999px;
-  background: #454b55;
+  background: color-mix(in srgb, var(--text-muted) 38%, transparent);
 }
 
 .terminal-host .xterm-viewport::-webkit-scrollbar-thumb:hover {
-  background: #5b626e;
+  background: color-mix(in srgb, var(--text-muted) 65%, transparent);
 }
 
 .terminal-search-box,
@@ -175,10 +168,10 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  border: 1px solid #36445a;
+  border: 1px solid var(--border-strong);
   border-radius: 7px;
-  background: var(--terminal-tabbar);
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.34);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-lg);
 }
 
 .terminal-search-box input {
@@ -188,25 +181,25 @@
   border: 0;
   outline: 0;
   background: transparent;
-  color: var(--terminal-text);
+  color: var(--text-strong);
   font: 13px/1.3 "Cascadia Mono", Consolas, monospace;
 }
 
 .terminal-search-box input.invalid {
-  text-decoration: underline wavy var(--terminal-disconnected);
+  text-decoration: underline wavy var(--red);
   text-underline-offset: 3px;
 }
 
 .terminal-search-count {
   min-width: 52px;
-  color: var(--terminal-muted);
+  color: var(--text-muted);
   font: 11px/1 "Cascadia Mono", Consolas, monospace;
   text-align: right;
   white-space: nowrap;
 }
 
 .terminal-search-count.invalid {
-  color: #ff7b72;
+  color: var(--red);
 }
 
 .terminal-search-box button {
@@ -217,15 +210,15 @@
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: var(--terminal-muted);
+  color: var(--text-muted);
   font: 12px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   cursor: pointer;
 }
 
 .terminal-search-box button:hover,
 .terminal-search-box button.active {
-  background: var(--terminal-tab-hover);
-  color: var(--terminal-text);
+  background: var(--bg-hover);
+  color: var(--text-strong);
 }
 
 .terminal-palette-backdrop,
@@ -233,7 +226,7 @@
   position: absolute;
   z-index: 100;
   inset: 0;
-  background: rgba(4, 6, 9, 0.38);
+  background: var(--overlay);
 }
 
 .terminal-command-palette {
@@ -241,11 +234,11 @@
   max-height: min(420px, calc(100% - 30px));
   margin: 14px auto 0;
   overflow: hidden;
-  border: 1px solid #36445a;
+  border: 1px solid var(--border-strong);
   border-radius: 9px;
-  background: var(--terminal-tabbar);
-  color: var(--terminal-text);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.48);
+  background: var(--bg-panel);
+  color: var(--text-strong);
+  box-shadow: var(--shadow-lg);
 }
 
 .terminal-command-input-row {
@@ -254,11 +247,11 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  border-bottom: 1px solid var(--terminal-border);
+  border-bottom: 1px solid var(--border);
 }
 
 .terminal-command-input-row > span {
-  color: var(--terminal-brand-cyan);
+  color: var(--accent);
   font: 22px/1 "Cascadia Mono", Consolas, monospace;
 }
 
@@ -268,16 +261,16 @@
   border: 0;
   outline: 0;
   background: transparent;
-  color: var(--terminal-text);
+  color: var(--text-strong);
   font: 13px/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
 .terminal-command-palette kbd {
   padding: 2px 5px;
-  border: 1px solid #36445a;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
-  background: #24282f;
-  color: var(--terminal-muted);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
   font: 10px/1.2 "Cascadia Mono", Consolas, monospace;
   white-space: nowrap;
 }
@@ -299,7 +292,7 @@
   border: 0;
   border-radius: 5px;
   background: transparent;
-  color: var(--terminal-text);
+  color: var(--text-strong);
   font: 12px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   text-align: left;
   cursor: pointer;
@@ -307,11 +300,11 @@
 
 .terminal-command-list > button:hover,
 .terminal-command-list > button.selected {
-  background: var(--terminal-tab-hover);
+  background: var(--bg-hover);
 }
 
 .terminal-command-list > button.selected {
-  box-shadow: inset 2px 0 var(--terminal-brand-cyan);
+  box-shadow: inset 2px 0 var(--accent);
 }
 
 .terminal-command-list > button:disabled {
@@ -321,7 +314,7 @@
 
 .terminal-command-empty {
   padding: 28px 12px;
-  color: var(--terminal-muted);
+  color: var(--text-muted);
   font-size: 12px;
   text-align: center;
 }
@@ -331,10 +324,10 @@
   z-index: 120;
   width: 218px;
   padding: 6px;
-  border: 1px solid #36445a;
+  border: 1px solid var(--border-strong);
   border-radius: 7px;
-  background: #1c2026;
-  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.42);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-lg);
 }
 
 .terminal-context-menu button {
@@ -344,14 +337,14 @@
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: var(--terminal-text);
+  color: var(--text-strong);
   font: 12px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   text-align: left;
   cursor: pointer;
 }
 
 .terminal-context-menu button:hover:not(:disabled) {
-  background: var(--terminal-tab-hover);
+  background: var(--bg-hover);
 }
 
 .terminal-context-menu button:disabled {
@@ -362,7 +355,7 @@
 .terminal-context-separator {
   height: 1px;
   margin: 5px 4px;
-  background: var(--terminal-border);
+  background: var(--border);
 }
 
 .terminal-reconnect-banner {
@@ -376,9 +369,9 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  border-bottom: 1px solid rgba(210, 153, 34, 0.38);
-  background: rgba(62, 47, 12, 0.94);
-  color: #f0ce72;
+  border-bottom: 1px solid color-mix(in srgb, var(--yellow) 32%, transparent);
+  background: var(--yellow-bg);
+  color: var(--yellow);
   font-size: 12px;
   pointer-events: none;
 }
@@ -386,7 +379,7 @@
 .terminal-reconnect-banner button {
   margin-left: auto;
   padding: 3px 9px;
-  border: 1px solid rgba(240, 206, 114, 0.42);
+  border: 1px solid color-mix(in srgb, currentColor 42%, transparent);
   border-radius: 4px;
   background: transparent;
   color: inherit;
@@ -399,8 +392,8 @@
   width: 12px;
   height: 12px;
   flex: 0 0 12px;
-  border: 1.5px solid rgba(210, 153, 34, 0.28);
-  border-top-color: var(--terminal-connecting);
+  border: 1.5px solid color-mix(in srgb, var(--yellow) 28%, transparent);
+  border-top-color: var(--yellow);
   border-radius: 50%;
   animation: terminal-spin 900ms linear infinite;
 }
@@ -417,11 +410,11 @@
   align-items: flex-start;
   gap: 8px;
   transform: translate(-50%, -50%);
-  border: 1px solid #36445a;
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
-  background: rgba(24, 27, 32, 0.96);
-  color: var(--terminal-text);
-  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.38);
+  background: var(--bg-panel);
+  color: var(--text-strong);
+  box-shadow: var(--shadow-lg);
 }
 
 .terminal-state-center.passive {
@@ -440,13 +433,13 @@
 }
 
 .terminal-state-center strong {
-  color: #f2f2f2;
+  color: var(--text-heading);
   font-size: 14px;
   font-weight: 600;
 }
 
 .terminal-state-center > span:not(.terminal-state-symbol):not(.terminal-status-spinner) {
-  color: var(--terminal-muted);
+  color: var(--text-muted);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -456,15 +449,15 @@
   height: 24px;
   display: grid;
   place-items: center;
-  border: 1px solid var(--terminal-muted);
+  border: 1px solid var(--text-muted);
   border-radius: 50%;
-  color: var(--terminal-muted);
+  color: var(--text-muted);
   font-size: 15px;
 }
 
 .terminal-state-symbol.danger {
-  border-color: var(--terminal-disconnected);
-  color: #ff7b72;
+  border-color: var(--red);
+  color: var(--red);
 }
 
 .terminal-state-actions {
@@ -477,24 +470,24 @@
 .terminal-modal button {
   min-height: 30px;
   padding: 0 11px;
-  border: 1px solid #424955;
+  border: 1px solid var(--border-strong);
   border-radius: 5px;
-  background: #252a31;
-  color: var(--terminal-text);
+  background: var(--bg-subtle);
+  color: var(--text-strong);
   font-size: 12px;
   cursor: pointer;
 }
 
 .terminal-state-actions button:hover,
 .terminal-modal button:hover {
-  background: #30363f;
+  background: var(--bg-hover);
 }
 
 .terminal-state-actions button.primary,
 .terminal-modal button.primary {
-  border-color: #2f6feb;
-  background: #1f6feb;
-  color: #fff;
+  border-color: var(--accent-strong);
+  background: var(--accent-strong);
+  color: var(--accent-contrast);
 }
 
 .terminal-inline-notice {
@@ -505,17 +498,17 @@
   max-width: calc(100% - 32px);
   padding: 7px 11px;
   transform: translateX(-50%);
-  border: 1px solid #424955;
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
-  background: rgba(28, 32, 38, 0.96);
-  color: var(--terminal-text);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
+  background: var(--bg-panel);
+  color: var(--text-strong);
+  box-shadow: var(--shadow-lg);
   font-size: 12px;
 }
 
 .terminal-inline-notice.success {
-  border-color: rgba(63, 185, 80, 0.45);
-  color: #72d584;
+  border-color: var(--green-soft-strong);
+  color: var(--green-strong);
 }
 
 .terminal-modal-backdrop {
@@ -529,21 +522,21 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  border: 1px solid #36445a;
+  border: 1px solid var(--border-strong);
   border-radius: 9px;
-  background: var(--terminal-tabbar);
-  color: var(--terminal-text);
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.48);
+  background: var(--bg-panel);
+  color: var(--text-strong);
+  box-shadow: var(--shadow-lg);
 }
 
 .terminal-modal > strong {
-  color: #f2f2f2;
+  color: var(--text-heading);
   font-size: 14px;
   line-height: 1.4;
 }
 
 .terminal-modal > span {
-  color: var(--terminal-muted);
+  color: var(--text-muted);
   font-size: 12px;
   line-height: 1.55;
 }
@@ -564,13 +557,13 @@
 }
 
 .terminal-details dt {
-  color: var(--terminal-muted);
+  color: var(--text-muted);
 }
 
 .terminal-details dd {
   min-width: 0;
   overflow: hidden;
-  color: var(--terminal-text);
+  color: var(--text-strong);
   font-family: "Cascadia Mono", Consolas, monospace;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -596,7 +589,7 @@
 
 .terminal-snippets-header {
   justify-content: space-between;
-  color: #f2f2f2;
+  color: var(--text-heading);
   font-size: 14px;
 }
 
@@ -619,15 +612,15 @@
   width: 100%;
   min-width: 0;
   padding: 6px 8px;
-  border: 1px solid var(--terminal-border);
+  border: 1px solid var(--border);
   border-radius: 5px;
-  background: var(--terminal-canvas);
-  color: var(--terminal-text);
+  background: var(--bg-input);
+  color: var(--text-strong);
   font: inherit;
 }
 
 .terminal-snippets :is(input, textarea):focus-visible {
-  outline: 2px solid rgba(22, 184, 196, 0.72);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
@@ -674,7 +667,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 7px;
-  border-top: 1px solid var(--terminal-border);
+  border-top: 1px solid var(--border);
 }
 
 .terminal-snippets-list > li > section:first-child {
@@ -692,18 +685,18 @@
 }
 
 .terminal-snippets-list code {
-  color: var(--terminal-muted);
+  color: var(--text-muted);
   white-space: pre-wrap;
   text-align: start;
 }
 
 .terminal-snippets-list .terminal-snippets-empty {
-  color: var(--terminal-muted);
+  color: var(--text-muted);
   font-size: 12px;
 }
 
 .terminal-snippets .terminal-snippets-error {
-  color: #ff9d95;
+  color: var(--red);
 }
 
 .terminal-tab:focus-visible,
@@ -714,7 +707,7 @@
 .terminal-context-menu button:focus-visible,
 .terminal-state-actions button:focus-visible,
 .terminal-modal button:focus-visible {
-  outline: 2px solid rgba(22, 184, 196, 0.72);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
