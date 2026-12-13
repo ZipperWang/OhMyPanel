@@ -1,3 +1,4 @@
+import Icon from '../icons'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -476,9 +477,9 @@ export default function DockerPanel({ sessionId, onNavigateToSoftware }: DockerP
   return (
     <div className="docker-panel">
       <div className="docker-header">
-        <h2>Docker</h2>
+        <h2><Icon name="container" className="panel-symbol" size={37} />Docker</h2>
         <button className="docker-refresh-btn" onClick={() => { fetchStatus(); if (status?.installed) { fetchContainers(); fetchImages() } }} disabled={statusLoading}>
-          {statusLoading ? '...' : `↻ ${t('dockerPanel.refresh')}`}
+          <Icon name="refresh" size={15} className={statusLoading ? 'spin' : ''} />{t('dockerPanel.refresh')}
         </button>
       </div>
 
@@ -532,14 +533,14 @@ export default function DockerPanel({ sessionId, onNavigateToSoftware }: DockerP
       {status?.installed && (
         <>
           <div className="docker-tabs">
-            <button className={`docker-tab ${activeTab === 'containers' ? 'active' : ''}`} onClick={() => setActiveTab('containers')}>
-              {t('dockerPanel.containersTab', { count: containers.length })}
+            <button aria-pressed={activeTab === 'containers'} className={`docker-tab ${activeTab === 'containers' ? 'active' : ''}`} onClick={() => setActiveTab('containers')}>
+              <Icon name="container" />{t('dockerPanel.containersTab', { count: containers.length })}
             </button>
-            <button className={`docker-tab ${activeTab === 'images' ? 'active' : ''}`} onClick={() => setActiveTab('images')}>
-              {t('dockerPanel.imagesTab', { count: images.length })}
+            <button aria-pressed={activeTab === 'images'} className={`docker-tab ${activeTab === 'images' ? 'active' : ''}`} onClick={() => setActiveTab('images')}>
+              <Icon name="layers" />{t('dockerPanel.imagesTab', { count: images.length })}
             </button>
-            <button className={`docker-tab ${activeTab === 'mirror' ? 'active' : ''}`} onClick={() => setActiveTab('mirror')}>
-              {t('dockerPanel.mirrorTab')}
+            <button aria-pressed={activeTab === 'mirror'} className={`docker-tab ${activeTab === 'mirror' ? 'active' : ''}`} onClick={() => setActiveTab('mirror')}>
+              <Icon name="globe" />{t('dockerPanel.mirrorTab')}
             </button>
           </div>
 
@@ -551,7 +552,7 @@ export default function DockerPanel({ sessionId, onNavigateToSoftware }: DockerP
               ) : containers.length === 0 ? (
                 <div className="docker-empty">{t('dockerPanel.noContainers')}</div>
               ) : (
-                <div className="docker-table">
+                <div className="docker-table containers">
                   <div className="docker-table-header">
                     <span className="docker-col-check">
                       <input
@@ -574,13 +575,14 @@ export default function DockerPanel({ sessionId, onNavigateToSoftware }: DockerP
                         <input
                           type="checkbox"
                           className="docker-checkbox"
+                          aria-label={c.name}
                           checked={selectedIds.has(c.id)}
                           onChange={() => toggleSelect(c.id)}
                         />
                       </span>
                       <span className="docker-col-name" title={c.name}>{c.name}</span>
                       <span className="docker-col-image" title={c.image}>{c.image}</span>
-                      <span className={`docker-col-status ${getStateClass(c.state)}`}>{c.status}</span>
+                      <span className={`docker-col-status ${getStateClass(c.state)}`} title={c.status}>{c.status}</span>
                       <span className="docker-col-ports" title={c.ports}>{c.ports || '-'}</span>
                       <span className="docker-col-actions">
                         {c.state === 'running' ? (
@@ -596,9 +598,9 @@ export default function DockerPanel({ sessionId, onNavigateToSoftware }: DockerP
                         )}
                         <button className="docker-action-btn" onClick={() => handleViewLogs(c)} disabled={!!containerAction} title={t('dockerPanel.logs')}>{t('dockerPanel.logs')}</button>
                         <button className="docker-action-btn" onClick={() => handleOpenCommit(c)} disabled={!!containerAction} title={t('dockerPanel.commit')}>{t('dockerPanel.commit')}</button>
-                        <button className="docker-action-btn" onClick={() => { setConfirmDeleteContainer(c); setDeleteContainerInput('') }} disabled={!!containerAction} title={t('dockerPanel.delete')}>{t('dockerPanel.delete')}</button>
+                        <button className="docker-action-btn danger" onClick={() => { setConfirmDeleteContainer(c); setDeleteContainerInput('') }} disabled={!!containerAction} title={t('dockerPanel.delete')}>{t('dockerPanel.delete')}</button>
                         {containerAction === c.id + 'stop' || containerAction === c.id + 'start' || containerAction === c.id + 'restart' || containerAction === c.id + 'pause' || containerAction === c.id + 'unpause' || containerAction === c.id + 'delete' ? (
-                          <span className="docker-action-loading">...</span>
+                          <Icon className="spin" name="refresh" size={15} />
                         ) : null}
                       </span>
                     </div>
@@ -606,14 +608,11 @@ export default function DockerPanel({ sessionId, onNavigateToSoftware }: DockerP
                 </div>
               )}
 
-              {/* 批量操作栏，始终可见，位于容器标签页左下角 */}
-              <div className="docker-batch-bar">
-                {selectedIds.size > 0 && (
-                  <span className="docker-batch-count">
-                    {t('dockerPanel.selectedCount', { count: selectedIds.size })}
-                    <button className="docker-batch-clear" onClick={clearSelection} disabled={batchRunning}>✕</button>
-                  </span>
-                )}
+              {selectedIds.size > 0 && <div className="docker-batch-bar">
+                <span className="docker-batch-count" aria-live="polite">
+                  {t('dockerPanel.selectedCount', { count: selectedIds.size })}
+                  <button className="docker-batch-clear" aria-label={t('common.cancel')} onClick={clearSelection} disabled={batchRunning}><Icon name="x" size={14} /></button>
+                </span>
                 <button
                   className="docker-btn"
                   onClick={() => handleBatchAction('start')}
@@ -644,8 +643,8 @@ export default function DockerPanel({ sessionId, onNavigateToSoftware }: DockerP
                 >
                   {t('dockerPanel.batchDelete')}
                 </button>
-                {batchRunning && <span className="docker-action-loading">...</span>}
-              </div>
+                {batchRunning && <Icon className="spin" name="refresh" size={15} />}
+              </div>}
             </div>
           )}
 
@@ -674,7 +673,7 @@ export default function DockerPanel({ sessionId, onNavigateToSoftware }: DockerP
               ) : images.length === 0 ? (
                 <div className="docker-empty">{t('dockerPanel.noImages')}</div>
               ) : (
-                <div className="docker-table">
+                <div className="docker-table images">
                   <div className="docker-table-header">
                     <span className="docker-col-repo">{t('dockerPanel.colRepo')}</span>
                     <span className="docker-col-tag">{t('dockerPanel.colTag')}</span>
@@ -690,7 +689,7 @@ export default function DockerPanel({ sessionId, onNavigateToSoftware }: DockerP
                       <span className="docker-col-size">{img.size}</span>
                       <span className="docker-col-actions">
                         <button className="docker-action-btn" onClick={() => handleRunFromImage(img)} title={t('dockerPanel.runContainer')}>{t('dockerPanel.runContainer')}</button>
-                        <button className="docker-action-btn" onClick={() => { setConfirmDeleteImage(img); setDeleteImageInput('') }} title={t('dockerPanel.delete')}>{t('dockerPanel.delete')}</button>
+                        <button className="docker-action-btn danger" onClick={() => { setConfirmDeleteImage(img); setDeleteImageInput('') }} title={t('dockerPanel.delete')}>{t('dockerPanel.delete')}</button>
                       </span>
                     </div>
                   ))}

@@ -1,10 +1,10 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useId } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { open as openExternal } from '@tauri-apps/plugin-shell'
 import { useTranslation } from 'react-i18next'
 import Icon from './icons'
 import ConnectionDialog, { type ConnectionDraft } from './ConnectionDialog'
-import { DISCUSSIONS_URL, NAV_GROUPS, supportsSection, type RemoteShell, type PanelSection } from './navigation'
+import { DISCUSSIONS_URL, NAV_GROUPS, matchesConnection, supportsSection, type RemoteShell, type PanelSection } from './navigation'
 
 export interface Connection {
   id: string
@@ -31,7 +31,6 @@ interface SidebarProps {
   navEnabled: boolean
   shell?: RemoteShell
   onNavigate: (section: PanelSection) => void
-  onNavigateBlocked?: () => void
   theme: string
   onToggleTheme: () => void
   collapsed: boolean
@@ -61,7 +60,7 @@ export const LANGUAGES = [
   { code: 'ar', label: 'العربية' },
 ]
 
-const AVATAR_HUES = [217, 262, 190, 152, 28, 336, 45, 280]
+const AVATAR_HUES = [218, 256, 193, 166, 28, 342, 204, 271, 229, 181, 21]
 
 // ponytail：根据名称生成稳定的头像色相，方便在多台服务器间快速辨认
 export function serverHue(seed: string): number {
@@ -71,10 +70,31 @@ export function serverHue(seed: string): number {
 }
 
 export function ServerAvatar({ name, size = 'md' }: { name: string; size?: 'sm' | 'md' | 'lg' }) {
-  const letter = (name.trim()[0] || '?').toUpperCase()
+  const id = useId()
   return (
-    <span className={`server-avatar ${size}`} style={{ '--avatar-hue': serverHue(name) } as React.CSSProperties}>
-      {letter}
+    <span aria-hidden="true" className={`server-avatar ${size}`} style={{ '--avatar-hue': serverHue(name) } as React.CSSProperties}>
+      <svg viewBox="0 0 48 48" fill="none">
+        <defs>
+          <linearGradient id={id} x1="0" y1="0" x2="1" y2="1">
+            <stop stopColor="var(--rack-top)" />
+            <stop offset="1" stopColor="var(--rack-light)" />
+          </linearGradient>
+          <linearGradient id={id + '-face'} x1="0" y1="0" x2="0" y2="1">
+            <stop stopColor="var(--rack-mid)" />
+            <stop offset="1" stopColor="var(--rack-base)" />
+          </linearGradient>
+        </defs>
+        {[15, 0].map(offset => (
+          <g key={offset} transform={`translate(0 ${offset})`}>
+            <path d="M4 15.5q0-1.6 1.2-3l5.2-6q1.2-1.5 3.6-1.5h20q2.4 0 3.6 1.5l5.2 6q1.2 1.4 1.2 3v7q0 4-4 4H8q-4 0-4-4Z" fill={`url(#${id})`} />
+            <rect x="4" y="13" width="40" height="14" rx="4" fill={`url(#${id}-face)`} />
+            <path d="M5.5 15Q6 13.5 9 13.5h30q2.5 0 3.5 1.5" stroke="white" strokeOpacity=".38" />
+            <path d="M10 20h11" stroke="white" strokeOpacity=".87" strokeWidth="2.4" strokeLinecap="round" />
+            <circle cx="32" cy="20" r="1.5" fill="white" fillOpacity=".5" />
+            <circle cx="38" cy="20" r="1.5" fill="white" />
+          </g>
+        ))}
+      </svg>
     </span>
   )
 }
@@ -100,7 +120,7 @@ function usePopover() {
 
 export default function Sidebar({
   connections, onConnectionsChanged, onSelect, onConnect, onCreateConnection, connectedIds, connectingIds, activeConfigId,
-  section, navEnabled, shell, onNavigate, onNavigateBlocked, theme, onToggleTheme, collapsed, onToggleCollapsed,
+  section, navEnabled, shell, onNavigate, theme, onToggleTheme, collapsed, onToggleCollapsed,
   newConnectionRequestId = 0, editConnectionRequest, onNewConnectionRequestHandled, onEditConnectionRequestHandled,
 }: SidebarProps) {
   const { t, i18n } = useTranslation()
@@ -109,17 +129,45 @@ export default function Sidebar({
   const [editing, setEditing] = useState<Connection | null>(null)
   const [creating, setCreating] = useState<ConnectionDraft | null>(null)
   const switcher = usePopover()
+  const [query, setQuery] = useState('')
+  const filter = query.trim().toLocaleLowerCase()
+  const visible = switcher.open ? connections.filter(conn => matchesConnection(conn, filter)) : []
   const langMenu = usePopover()
+  const navRef = useRef<HTMLElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  const confirmRef = useRef<HTMLDialogElement>(null)
   const lastNewConnectionRequestRef = useRef(0)
   const lastEditConnectionRequestRef = useRef<number | null>(null)
   const onNewConnectionRequestHandledRef = useRef(onNewConnectionRequestHandled)
   const onEditConnectionRequestHandledRef = useRef(onEditConnectionRequestHandled)
 
+  useLayoutEffect(() => {
+    const dialog = confirmRef.current
+    if (!dialog) return
+    dialog.showModal()
+    return () => dialog.close()
+  }, [confirmDelete])
+
   useEffect(() => {
     onNewConnectionRequestHandledRef.current = onNewConnectionRequestHandled
     onEditConnectionRequestHandledRef.current = onEditConnectionRequestHandled
   }, [onNewConnectionRequestHandled, onEditConnectionRequestHandled])
+
+  useLayoutEffect(() => {
+    const nav = navRef.current
+    const active = nav?.querySelector<HTMLElement>('[aria-current="page"]')
+    if (!nav || !active) return
+    const position = () => {
+      nav.style.setProperty('--nav-y', `${active.offsetTop}px`)
+      nav.style.setProperty('--nav-h', `${active.offsetHeight}px`)
+    }
+    position()
+    active.scrollIntoView({ block: 'nearest' })
+    const observer = new ResizeObserver(position)
+    observer.observe(nav)
+    observer.observe(active)
+    return () => observer.disconnect()
+  }, [navEnabled, section, shell, collapsed])
 
   const openNewConnection = useCallback(() => {
     setEditing(null)
@@ -232,114 +280,131 @@ export default function Sidebar({
       <div className="sb-brand">
         <img className="sb-logo" src="/app-icon.png" alt="" draggable={false} />
         <span className="sb-brand-name">OhMyPanel</span>
-        <button className="ui-icon-btn sb-collapse" onClick={onToggleCollapsed} title={collapsed ? t('sidebar.expand') : t('sidebar.collapse')} aria-label={collapsed ? t('sidebar.expand') : t('sidebar.collapse')}>
+        {navEnabled && <button className="ui-icon-btn sb-collapse" onClick={onToggleCollapsed} title={collapsed ? t('sidebar.expand') : t('sidebar.collapse')} aria-label={collapsed ? t('sidebar.expand') : t('sidebar.collapse')}>
           <Icon name="panelLeft" />
-        </button>
+        </button>}
       </div>
 
-      {/* 服务器切换器 */}
-      <div className="sb-switcher-wrap" ref={switcher.ref}>
-        <button
-          className={`sb-switcher ${switcher.open ? 'open' : ''}`}
-          onClick={() => switcher.setOpen(!switcher.open)}
-          title={activeConn ? `${activeConn.name || activeConn.host} · ${activeConn.username}@${activeConn.host}` : t('sidebar.servers')}
-        >
-          {activeConn ? <ServerAvatar name={activeConn.name || activeConn.host} /> : <span className="server-avatar md empty"><Icon name="server" size={15} /></span>}
-          <span className="sb-switcher-text">
-            <span className="sb-switcher-name">{activeConn ? (activeConn.name || activeConn.host) : t('sidebar.selectServer')}</span>
-            <span className="sb-switcher-sub">
-              {activeConn ? (
-                <><span className={`status-dot ${activeStatus}`} />{activeConn.username}@{activeConn.host}</>
-              ) : t('sidebar.serverCount', { count: connections.length })}
+      {navEnabled && <>
+        <div className="sb-switcher-wrap" ref={switcher.ref}>
+          <button
+            className={`sb-switcher ${switcher.open ? 'open' : ''}`}
+            onClick={() => { setQuery(''); switcher.setOpen(!switcher.open) }}
+            aria-expanded={switcher.open}
+            aria-label={activeConn ? t('sidebar.selectServer') + ' · ' + (activeConn.name || activeConn.host) : t('sidebar.selectServer')}
+            title={activeConn ? `${activeConn.name || activeConn.host} · ${activeConn.username}@${activeConn.host}` : t('sidebar.servers')}
+          >
+            <span className="sb-current">
+              {activeConn ? <ServerAvatar name={activeConn.name || activeConn.host} /> : <span className="server-avatar md empty"><Icon name="server" size={15} /></span>}
+              {activeConn && <span className={`status-dot ${activeStatus}`} title={t(activeStatus === 'connected' ? 'sidebar.connected' : activeStatus === 'connecting' ? 'common.connecting' : 'sidebar.notConnected')} />}
             </span>
-          </span>
-          <Icon name="chevronsUpDown" className="sb-switcher-caret" />
-        </button>
+            <span className="sb-switcher-text">
+              <span className="sb-switcher-name">{activeConn ? (activeConn.name || activeConn.host) : t('sidebar.selectServer')}</span>
+              <span className="sb-switcher-sub">
+                {activeConn ? (
+                  <bdi dir="ltr">{activeConn.username}@{activeConn.host}</bdi>
+                ) : t('sidebar.serverCount', { count: connections.length })}
+              </span>
+            </span>
+            <Icon name="chevronsUpDown" className="sb-switcher-caret" />
+          </button>
 
-        {switcher.open && (
-          <div className="ui-popover sb-switcher-menu">
-            <div className="ui-popover-header">
-              <span>{t('sidebar.servers')}</span>
-              <button className="ui-icon-btn sm" onClick={openNewConnection} title={t('sidebar.newConnection')} aria-label={t('sidebar.newConnection')}>
+          {switcher.open && (
+            <div className="ui-popover sb-switcher-menu">
+              <label className="ui-search">
+                <Icon name="search" size={15} />
+                <input autoFocus type="search" aria-label={t('home.search')} placeholder={t('home.search')}
+                  value={query} onChange={event => setQuery(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.nativeEvent.isComposing) return
+                    if (event.key === 'Enter' && visible.length === 1) {
+                      switcher.setOpen(false)
+                      onSelect(visible[0])
+                    }
+                  }} />
+              </label>
+              <div className="sb-server-list">
+                {connections.length === 0 && <div className="ui-popover-empty">{t('sidebar.clickToAdd')}</div>}
+                {connections.length > 0 && !visible.length && <div className="ui-popover-empty">{t('terminal.search.noResults')}</div>}
+                {visible.map(conn => {
+                  const status = statusOf(conn.id)
+                  return (
+                    <div
+                      key={conn.id}
+                      data-conn-id={conn.id}
+                      className={`sb-server ${conn.id === activeConfigId ? 'active' : ''}`}
+                      onContextMenu={event => { event.preventDefault(); setContextMenu({ x: event.clientX, y: event.clientY, conn }) }}
+                    >
+                      <button className="sb-server-select" onClick={() => { switcher.setOpen(false); onSelect(conn) }}>
+                        <ServerAvatar name={conn.name || conn.host} size="sm" />
+                        <span className="sb-server-text">
+                          <span className="sb-server-name">{conn.name || conn.host}</span>
+                          <span className="sb-server-sub" dir="ltr">{conn.username}@{conn.host}{conn.port !== 22 ? `:${conn.port}` : ''}</span>
+                        </span>
+                      </button>
+                      <span className={`status-dot ${status}`} title={status === 'connected' ? t('sidebar.connected') : status === 'connecting' ? t('common.connecting') : t('sidebar.notConnected')} />
+                      <span className="sb-server-actions">
+                        <button
+                          className="ui-icon-btn sm"
+                          onClick={() => void openEditor(conn)}
+                          title={t('common.edit')}
+                          aria-label={t('common.edit')}
+                        >
+                          <Icon name="pencil" size={14} />
+                        </button>
+                        <button
+                          className={`ui-icon-btn sm ${status === 'connected' ? 'danger' : ''}`}
+                          onClick={() => toggleConnection(conn)}
+                          disabled={status === 'connecting'}
+                          title={status === 'connected' ? t('common.disconnect') : t('common.connect')}
+                          aria-label={status === 'connected' ? t('common.disconnect') : t('common.connect')}
+                        >
+                          <Icon name="power" size={14} />
+                        </button>
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
+              <button className="ui-popover-action" onClick={openNewConnection}>
                 <Icon name="plus" />
+                {t('sidebar.newConnection')}
               </button>
             </div>
-            <div className="sb-server-list">
-              {connections.length === 0 && <div className="ui-popover-empty">{t('sidebar.clickToAdd')}</div>}
-              {connections.map(conn => {
-                const status = statusOf(conn.id)
-                return (
-                  <div
-                    key={conn.id}
-                    data-conn-id={conn.id}
-                    className={`sb-server ${conn.id === activeConfigId ? 'active' : ''}`}
-                    onClick={() => { switcher.setOpen(false); onSelect(conn) }}
-                    onContextMenu={event => { event.preventDefault(); setContextMenu({ x: event.clientX, y: event.clientY, conn }) }}
-                  >
-                    <ServerAvatar name={conn.name || conn.host} size="sm" />
-                    <span className="sb-server-text">
-                      <span className="sb-server-name">{conn.name || conn.host}</span>
-                      <span className="sb-server-sub" dir="ltr">{conn.username}@{conn.host}{conn.port !== 22 ? `:${conn.port}` : ''}</span>
-                    </span>
-                    <span className={`status-dot ${status}`} title={status === 'connected' ? t('sidebar.connected') : status === 'connecting' ? t('common.connecting') : t('sidebar.notConnected')} />
-                    <span className="sb-server-actions">
-                      <button
-                        className="ui-icon-btn sm"
-                        onClick={event => { event.stopPropagation(); void openEditor(conn) }}
-                        title={t('common.edit')}
-                        aria-label={t('common.edit')}
-                      >
-                        <Icon name="pencil" size={14} />
-                      </button>
-                      <button
-                        className={`ui-icon-btn sm ${status === 'connected' ? 'danger' : ''}`}
-                        onClick={event => { event.stopPropagation(); toggleConnection(conn) }}
-                        disabled={status === 'connecting'}
-                        title={status === 'connected' ? t('common.disconnect') : t('common.connect')}
-                        aria-label={status === 'connected' ? t('common.disconnect') : t('common.connect')}
-                      >
-                        <Icon name="power" size={14} />
-                      </button>
-                    </span>
-                  </div>
-                )
-              })}
-            </div>
-            <button className="ui-popover-action" onClick={openNewConnection}>
-              <Icon name="plus" />
-              {t('sidebar.newConnection')}
-            </button>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
 
-      {/* 功能导航 */}
-      <nav className={`sb-nav ${navEnabled ? '' : 'disabled'}`}>
-        {NAV_GROUPS.map(group => (
-          <div className="sb-nav-group" key={group.key}>
-            <div className="sb-nav-label">{t(group.labelKey)}</div>
-            {group.items.filter(item => supportsSection(item.key, shell)).map(item => (
-              <button
-                key={item.key}
-                className={`sb-nav-item ${navEnabled && section === item.key ? 'active' : ''}`}
-                onClick={() => navEnabled ? onNavigate(item.key) : onNavigateBlocked?.()}
-                title={collapsed ? t(item.labelKey) : undefined}
-              >
-                <Icon name={item.icon} size={17} />
-                <span className="sb-nav-text">{t(item.labelKey)}</span>
-              </button>
-            ))}
-          </div>
-        ))}
-      </nav>
+        <nav ref={navRef} className="sb-nav">
+          <span className="sb-highlight" aria-hidden="true" />
+          {NAV_GROUPS.map(group => (
+            <div className={`sb-nav-group ${group.key}`} key={group.key} role="group" aria-label={t(group.labelKey)}>
+              <div className="sb-nav-label">{t(group.labelKey)}</div>
+              {group.items.filter(item => supportsSection(item.key, shell)).map(item => (
+                <button
+                  key={item.key}
+                  className={`sb-nav-item ${section === item.key ? 'active' : ''}`}
+                  onClick={() => onNavigate(item.key)}
+                  title={t(item.labelKey)}
+                  aria-label={t(item.labelKey)}
+                  aria-current={section === item.key ? 'page' : undefined}
+                >
+                  <Icon name={item.icon} size={17} />
+                  <span className="sb-nav-text">{t(item.labelKey)}</span>
+                </button>
+              ))}
+            </div>
+          ))}
+        </nav>
+      </>}
 
       <div className="sb-footer">
-        <button className="ui-icon-btn" onClick={onToggleTheme} title={theme === 'dark' ? t('settings.light') : t('settings.dark')} aria-label={t('settings.theme')}>
-          <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
+        <button className="ui-icon-btn sb-theme" onClick={onToggleTheme} title={theme === 'dark' ? t('settings.light') : t('settings.dark')} aria-label={t('settings.theme')} aria-pressed={theme === 'dark'}>
+          <Icon key={theme} name={theme === 'dark' ? 'sun' : 'moon'} />
         </button>
         <div className="sb-lang" ref={langMenu.ref}>
-          <button className={`ui-icon-btn ${langMenu.open ? 'active' : ''}`} onClick={() => langMenu.setOpen(!langMenu.open)} title={t('sidebar.language')} aria-label={t('sidebar.language')}>
+          <button className={`ui-icon-btn ${langMenu.open ? 'active' : ''}`} onClick={() => langMenu.setOpen(!langMenu.open)} title={t('sidebar.language')} aria-label={t('sidebar.language')} aria-expanded={langMenu.open}>
             <Icon name="languages" />
+            {!navEnabled && <><span>{LANGUAGES.find(lang => lang.code === i18n?.language)?.label}</span><Icon name="chevronDown" size={13} /></>}
           </button>
           {langMenu.open && (
             <div className="ui-popover sb-lang-menu">
@@ -414,10 +479,13 @@ export default function Sidebar({
 
       {/* 确认删除对话框 */}
       {confirmDelete && (
-        <div className="ui-overlay" onClick={() => setConfirmDelete(null)}>
+        <dialog className="ui-overlay" aria-labelledby="delete-title" ref={confirmRef}
+          onClick={() => setConfirmDelete(null)} onCancel={event => { event.preventDefault(); setConfirmDelete(null) }}>
           <div className="ui-dialog sm" onClick={e => e.stopPropagation()}>
             <div className="ui-dialog-header">
-              <div className="ui-dialog-title">{t('sidebar.confirmDelete')}</div>
+              <div className="ui-dialog-title" id="delete-title">
+                <span className="ui-dialog-icon danger"><Icon name="trash" /></span>{t('sidebar.confirmDelete')}
+              </div>
             </div>
             <div className="ui-dialog-body">
               <p className="ui-dialog-text">{t('sidebar.deleteConfirmMsg', { name: confirmDelete.name })}</p>
@@ -428,7 +496,7 @@ export default function Sidebar({
               <button className="ui-btn danger" onClick={() => handleDelete(confirmDelete.id)}>{t('common.delete')}</button>
             </div>
           </div>
-        </div>
+        </dialog>
       )}
     </aside>
   )

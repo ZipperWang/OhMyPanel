@@ -9,6 +9,9 @@
     "pagingFile": "Fichier d’échange"
   },
   "common": {
+    "grid": "Vue en grille",
+    "list": "Vue en liste",
+    "lastRefresh": "Dernière actualisation",
     "save": "Enregistrer",
     "saving": "Enregistrement...",
     "cancel": "Annuler",
@@ -117,6 +120,10 @@
     "editToConfigure": "Veuillez modifier la connexion pour configurer l'authentification."
   },
   "sidebar": {
+    "saveError": "Connexion non enregistrée. Vérifiez les paramètres et réessayez.",
+    "keyFile": "Fichier de clé",
+    "managedKey": "Clé gérée",
+    "managedPassword": "Clé gérée et mot de passe",
     "servers": "Serveurs",
     "newConnection": "Nouvelle connexion",
     "editConnection": "Modifier la connexion",
@@ -273,7 +280,7 @@
     }
   },
   "tunnel": {
-    "title": "Tunnels SSH (pénétration d'intranet) New~",
+    "title": "Tunnels SSH",
     "create": "Créer un tunnel",
     "type": "Type de tunnel",
     "types": {
@@ -1158,6 +1165,9 @@
     "connectToInstall": "Connectez-vous à un serveur pour installer LNMP"
   },
   "software": {
+    "search": "Rechercher un logiciel",
+    "allSoftware": "Tous",
+    "installedOnly": "Installés uniquement",
     "title": "Dépôt de logiciels",
     "webServer": "Serveur Web",
     "database": "Base de données",
@@ -1274,6 +1284,14 @@
     "clearDateRange": "Effacer la plage de dates"
   },
   "home": {
+    "all": "Tous",
+    "copyAddress": "Copier l’adresse",
+    "copyFailed": "Impossible de copier l’adresse",
+    "search": "Rechercher par nom, utilisateur ou adresse",
+    "pinned": "Épinglés",
+    "pin": "Épingler le serveur",
+    "unpin": "Détacher le serveur",
+    "reset": "Réinitialiser les filtres",
     "title": "Serveurs",
     "subtitle": "Choisissez un serveur pour vous connecter ou ajoutez-en un nouveau.",
     "emptyTitle": "Aucun serveur",

@@ -122,7 +122,7 @@ export default function TerminalTab({ session, active, renaming, onActivate, onC
         aria-label={t('terminal.tabs.closeNamed', { name: session.name })}
         onMouseDown={event => event.preventDefault()}
         onClick={onClose}
-      >×</button>}
+      ><Icon name="x" size={13} /></button>}
     </div>
   )
 }

@@ -1,3 +1,4 @@
+import Icon from '../icons'
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { useTranslation } from 'react-i18next'
@@ -58,9 +59,9 @@ export default function WindowsServices({ sessionId }: { sessionId: string | nul
   return (
     <div className="firewall-panel">
       <div className="page-header">
-        <h1 className="page-title">{t('windows.services')}</h1>
+        <h1 className="page-title"><Icon name="server" className="panel-symbol" size={37} />{t('windows.services')}</h1>
         <button className="ui-btn" disabled={loading || busy} onClick={() => { setError(''); setRevision(value => value + 1) }}>
-          {t(loading ? 'common.refreshing' : 'common.refresh')}
+          <Icon name="refresh" size={15} className={loading ? 'spin' : ''} />{t('common.refresh')}
         </button>
       </div>
       <div className="fw-toolbar">

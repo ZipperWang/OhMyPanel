@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
 import { useTranslation } from 'react-i18next'
 import Icon from './icons'
@@ -45,14 +45,18 @@ export default function ConnectionDialog({ mode, initial, onCancel, onSave, onSa
   const [draft, setDraft] = useState<ConnectionDraft>(initial)
   const [showPassword, setShowPassword] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [saveFailed, setSaveFailed] = useState(false)
+  const dialogRef = useRef<HTMLDialogElement>(null)
   const managed = draft.auth_type.startsWith('managed_')
-  const canSubmit = draft.host.trim() !== '' && draft.username.trim() !== '' && !busy
+  const canSubmit = draft.host.trim() !== '' && draft.username.trim() !== '' && Number.isInteger(draft.port) && draft.port > 0 && draft.port <= 65535 && !busy
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onCancel() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onCancel])
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+    dialog.showModal()
+    dialog.querySelector('input')?.focus()
+    return () => dialog.close()
+  }, [])
 
   const update = (patch: Partial<ConnectionDraft>) => setDraft(current => ({ ...current, ...patch }))
 
@@ -64,45 +68,50 @@ export default function ConnectionDialog({ mode, initial, onCancel, onSave, onSa
   const run = async (action?: (value: ConnectionDraft) => void | Promise<void>) => {
     if (!action || !canSubmit) return
     setBusy(true)
+    setSaveFailed(false)
     try {
       await action(normalizeDraft(draft))
+    } catch {
+      setSaveFailed(true)
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <div className="ui-overlay">
+    <dialog className="ui-overlay" ref={dialogRef} aria-labelledby="connection-title"
+      onCancel={event => { event.preventDefault(); if (!busy) onCancel() }}>
       <form
         className="ui-dialog conn-dialog"
+        aria-busy={busy}
         onClick={event => event.stopPropagation()}
         onSubmit={event => { event.preventDefault(); void run(mode === 'create' ? onSave : (onSaveAndConnect ?? onSave)) }}
       >
         <div className="ui-dialog-header">
-          <div className="ui-dialog-title">
+          <div className="ui-dialog-title" id="connection-title">
             <span className="ui-dialog-icon"><Icon name="server" size={18} /></span>
             {mode === 'create' ? t('sidebar.newConnection') : t('sidebar.editConnection')}
           </div>
-          <button type="button" className="ui-icon-btn" onClick={onCancel} aria-label={t('common.close')}>
+          <button type="button" className="ui-icon-btn" onClick={onCancel} disabled={busy} aria-label={t('common.close')}>
             <Icon name="x" />
           </button>
         </div>
 
-        <div className="ui-dialog-body conn-form">
+        <fieldset className="ui-dialog-body conn-form" disabled={busy}>
           <label className="ui-field">
             <span className="ui-label">{t('sidebar.name')}</span>
-            <input className="ui-input" value={draft.name} autoFocus onChange={e => update({ name: e.target.value })} placeholder={t('sidebar.serverName')} />
+            <input className="ui-input" value={draft.name} onChange={e => update({ name: e.target.value })} placeholder={t('sidebar.serverName')} />
           </label>
           <div className="conn-form-row">
             <label className="ui-field grow">
               <span className="ui-label">{t('sidebar.host')}</span>
-              <input className="ui-input" value={draft.host} onChange={e => update({ host: e.target.value })} placeholder="192.168.1.1" spellCheck={false} />
+              <input className="ui-input" value={draft.host} onChange={e => update({ host: e.target.value })} placeholder="192.168.1.1" spellCheck={false} required />
             </label>
             <label className="ui-field port">
               <span className="ui-label">{t('sidebar.port')}</span>
               <input
                 className="ui-input"
-                type="number"
+                type="number" min={1} max={65535} required
                 value={draft.port || ''}
                 onChange={e => update({ port: e.target.value === '' ? 0 : Number(e.target.value) })}
               />
@@ -111,7 +120,7 @@ export default function ConnectionDialog({ mode, initial, onCancel, onSave, onSa
           <div className="conn-form-row">
             <label className="ui-field grow">
               <span className="ui-label">{t('sidebar.username')}</span>
-              <input className="ui-input" value={draft.username} onChange={e => update({ username: e.target.value })} placeholder="root" spellCheck={false} />
+              <input className="ui-input" value={draft.username} onChange={e => update({ username: e.target.value })} placeholder="root" spellCheck={false} required />
             </label>
             <label className="ui-field grow">
               <span className="ui-label">{t('sidebar.authType')}</span>
@@ -125,9 +134,9 @@ export default function ConnectionDialog({ mode, initial, onCancel, onSave, onSa
                 })}
               >
                 <option value="password">{t('sidebar.password')}</option>
-                <option value="key">Key File</option>
-                {draft.auth_type === 'managed_key' && <option value="managed_key">Managed Key</option>}
-                {draft.auth_type === 'managed_key_password' && <option value="managed_key_password">Managed Key + Password</option>}
+                <option value="key">{t('sidebar.keyFile')}</option>
+                {draft.auth_type === 'managed_key' && <option value="managed_key">{t('sidebar.managedKey')}</option>}
+                {draft.auth_type === 'managed_key_password' && <option value="managed_key_password">{t('sidebar.managedPassword')}</option>}
               </select>
             </label>
           </div>
@@ -176,11 +185,12 @@ export default function ConnectionDialog({ mode, initial, onCancel, onSave, onSa
             <input type="checkbox" checked={draft.remember_me || false} onChange={e => update({ remember_me: e.target.checked })} />
             <span>{t('sidebar.rememberMe')}</span>
           </label>
-        </div>
+          {saveFailed && <div className="alert alert-error" role="alert">{t('sidebar.saveError')}</div>}
+        </fieldset>
 
         <div className="ui-dialog-footer">
           {mode === 'edit' && onDelete && (
-            <button type="button" className="ui-btn ghost danger" onClick={onDelete}>
+            <button type="button" className="ui-btn ghost danger" onClick={onDelete} disabled={busy}>
               <Icon name="trash" />
               {t('common.delete')}
             </button>
@@ -188,17 +198,21 @@ export default function ConnectionDialog({ mode, initial, onCancel, onSave, onSa
           <span className="ui-spacer" />
           {mode === 'create' ? (
             <>
-              <button type="button" className="ui-btn" onClick={onCancel}>{t('common.cancel')}</button>
-              <button type="submit" className="ui-btn primary" disabled={!canSubmit}>{t('common.create')}</button>
+              <button type="button" className="ui-btn" onClick={onCancel} disabled={busy}>{t('common.cancel')}</button>
+              <button type="submit" className="ui-btn primary" disabled={!canSubmit}>
+                {busy && <Icon name="refresh" className="spin" size={14} />}{t('common.create')}
+              </button>
             </>
           ) : (
             <>
               <button type="button" className="ui-btn" disabled={!canSubmit} onClick={() => void run(onSave)}>{t('common.save')}</button>
-              <button type="submit" className="ui-btn primary" disabled={!canSubmit}>{t('common.connect')}</button>
+              <button type="submit" className="ui-btn primary" disabled={!canSubmit}>
+                <Icon name={busy ? 'refresh' : 'terminal'} className={busy ? 'spin' : ''} size={15} />{t('common.connect')}
+              </button>
             </>
           )}
         </div>
       </form>
-    </div>
+    </dialog>
   )
 }

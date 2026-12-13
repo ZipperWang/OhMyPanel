@@ -1,3 +1,4 @@
+import Icon from '../icons'
 import { useState, useEffect, useCallback } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -486,7 +487,7 @@ export default function TunnelPanel({ sessionId, isWindows, serverHost, connUser
     return (
       <div className="panel-container">
         <div className="panel-header">
-          <h2>{t('tunnel.title')}</h2>
+          <h2><Icon name="tunnel" className="panel-symbol" size={37} />{t('tunnel.title')}</h2>
         </div>
         <div className="alert alert-error">{t('tunnel.notConnected')}</div>
       </div>
@@ -505,7 +506,7 @@ export default function TunnelPanel({ sessionId, isWindows, serverHost, connUser
       {/* 页头 */}
       <div className="panel-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <h2>{t('tunnel.title')}</h2>
+          <h2><Icon name="tunnel" className="panel-symbol" size={37} />{t('tunnel.title')}</h2>
           {tunnels.length > 0 && (
             <span style={{ fontSize: '12px', color: 'var(--green)', fontWeight: 'bold' }}>
               {tunnels.filter(t => t.status === 'active').length} {t('tunnel.active')}
@@ -514,10 +515,10 @@ export default function TunnelPanel({ sessionId, isWindows, serverHost, connUser
         </div>
         <div style={{ display: 'flex', gap: '8px' }}>
           <button className="btn-secondary" onClick={loadTunnels} disabled={loading}>
-            {t('common.refresh')}
+            <Icon name="refresh" size={15} className={loading ? 'spin' : ''} />{t('common.refresh')}
           </button>
           <button className="btn-primary" onClick={() => { resetForm(); setShowCreate(true) }}>
-            {t('tunnel.create')}
+            <Icon name="plus" />{t('tunnel.create')}
           </button>
         </div>
       </div>
@@ -531,21 +532,13 @@ export default function TunnelPanel({ sessionId, isWindows, serverHost, connUser
       )}
 
       {/* 什么是隧道：通俗介绍 */}
-      <div style={{
-        background: 'var(--bg)',
-        border: '1px solid var(--border)',
-        borderRadius: '6px',
-        padding: '12px',
-        marginBottom: '16px',
-      }}>
-        <p style={{ fontSize: '13px', color: 'var(--text)', margin: '0 0 10px 0', lineHeight: 1.6 }}>
-          {t('tunnel.whatIs')}
-        </p>
+      <div className="panel-hint">
+        <Icon name="info" />{t('tunnel.whatIs')}
       </div>
 
       {/* 快速操作 */}
       <div className="toolbar">
-        <span style={{ fontSize: '13px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+        <span className="tunnel-templates">
           {t('tunnel.quickActions')}
         </span>
         {quickActions.map(action => (

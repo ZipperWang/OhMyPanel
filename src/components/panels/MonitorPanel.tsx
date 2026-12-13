@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import Icon from '../icons'
+import { useState, useEffect, useId, useRef, useCallback } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { useTranslation } from 'react-i18next'
 import GpuMonitor from './GpuMonitor'
@@ -98,15 +99,15 @@ export default function MonitorPanel({ sessionId, isActive = true, isWindows }: 
   return (
     <div className="monitor-panel">
       <div className="monitor-header">
-        <h2>{t('monitor.title')}</h2>
+        <h2><Icon name="activity" className="panel-symbol" size={37} />{t('monitor.title')}</h2>
         <div className="monitor-controls">
-          {data && <span className="monitor-uptime">{data.uptime}</span>}
+          {data && <span className="monitor-uptime" title={t('dashboard.uptime')}><Icon name="clock" size={14} />{data.uptime}</span>}
           <label className="monitor-auto">
             <input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} />
             {t('monitor.auto')}
           </label>
           <select
-            className="monitor-interval"
+            className="monitor-interval" aria-label={t('monitor.auto')} disabled={!autoRefresh}
             value={interval}
             onChange={(e) => setInterval_(Number(e.target.value))}
           >
@@ -115,64 +116,65 @@ export default function MonitorPanel({ sessionId, isActive = true, isWindows }: 
             ))}
           </select>
           <button className="svc-cfg-btn" onClick={fetchData} disabled={loading}>
-            {loading ? '...' : t('common.refresh')}
+            <Icon name="refresh" size={15} className={loading ? 'spin' : ''} />{t('common.refresh')}
           </button>
         </div>
       </div>
 
       {error && <div className="svc-error">{error}</div>}
 
+      {data && (
+        <div className="monitor-gauges">
+          <GaugeCard label={t('monitor.cpu')} percent={data.cpu_percent} color={gaugeColor(data.cpu_percent, 'var(--accent)')} />
+          <GaugeCard label={t('monitor.memory')} percent={memPercent} detail={`${formatMb(data.mem_used_mb)} / ${formatMb(data.mem_total_mb)}`} color={gaugeColor(memPercent)} />
+          {data.swap_total_mb > 0 && (
+            <GaugeCard label={t(isWindows ? 'windows.pagingFile' : 'monitor.swap')} percent={swapPercent} detail={`${formatMb(data.swap_used_mb)} / ${formatMb(data.swap_total_mb)}`} color={gaugeColor(swapPercent, 'var(--violet)')} />
+          )}
+          {data.load_avg && <InfoCard label={t('monitor.loadAverage')} value={data.load_avg} />}
+          <InfoCard label={t('monitor.network')} value={`↓ ${data.net_rx} / ↑ ${data.net_tx}`} />
+          <InfoCard label={t('monitor.diskIO')} value={`R ${data.disk_read} / W ${data.disk_write}`} />
+        </div>
+      )}
+
+      {history.length > 0 && (
+        <div className="monitor-chart-card">
+          <div className="monitor-chart-title">
+            {t('monitor.cpuMemHistory', { count: history.length })}
+            <span className="chart-cpu">{t('monitor.cpu')}</span>
+            <span className="chart-memory">{t('monitor.memory')}</span>
+          </div>
+          <MiniChart data={history} />
+        </div>
+      )}
+
       <GpuMonitor key={sessionId} sessionId={sessionId} isActive={isActive} />
 
       {data && (
-        <>
-          {/* 资源仪表 */}
-          <div className="monitor-gauges">
-            <GaugeCard label={t('monitor.cpu')} percent={data.cpu_percent} color={gaugeColor(data.cpu_percent)} />
-            <GaugeCard label={t('monitor.memory')} percent={memPercent} detail={`${formatMb(data.mem_used_mb)} / ${formatMb(data.mem_total_mb)}`} color={gaugeColor(memPercent)} />
-            {data.swap_total_mb > 0 && (
-              <GaugeCard label={t(isWindows ? 'windows.pagingFile' : 'monitor.swap')} percent={swapPercent} detail={`${formatMb(data.swap_used_mb)} / ${formatMb(data.swap_total_mb)}`} color={gaugeColor(swapPercent)} />
-            )}
-            {data.load_avg && <InfoCard label={t('monitor.loadAverage')} value={data.load_avg} />}
-            <InfoCard label={t('monitor.network')} value={`↓ ${data.net_rx} / ↑ ${data.net_tx}`} />
-            <InfoCard label={t('monitor.diskIO')} value={`R ${data.disk_read} / W ${data.disk_write}`} />
-          </div>
-
-          {/* 小型历史图表 */}
-          {history.length > 2 && (
-            <div className="monitor-chart-card">
-              <div className="monitor-chart-title">{t('monitor.cpuMemHistory', { count: history.length })}</div>
-              <MiniChart data={history} />
-            </div>
-          )}
-
-          {/* 进程排行 */}
-          <div className="monitor-processes-card">
-            <div className="monitor-card-title">{t('monitor.topProcesses')}</div>
-            <table className="monitor-proc-table">
-              <thead>
-                <tr>
-                  <th>{t('monitor.pid')}</th>
-                  <th>{t('monitor.user')}</th>
-                  <th>{t('monitor.cpuPercent')}</th>
-                  <th>{t('monitor.memPercent')}</th>
-                  <th>{t('monitor.command')}</th>
+        <div className="monitor-processes-card">
+          <div className="monitor-card-title">{t('monitor.topProcesses')}</div>
+          <table className="monitor-proc-table">
+            <thead>
+              <tr>
+                <th>{t('monitor.pid')}</th>
+                <th>{t('monitor.user')}</th>
+                <th>{t('monitor.cpuPercent')}</th>
+                <th>{t('monitor.memPercent')}</th>
+                <th>{t('monitor.command')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.top_processes.map((proc, i) => (
+                <tr key={i}>
+                  <td className="mono">{proc.pid}</td>
+                  <td>{proc.user}</td>
+                  <td className="mono">{proc.cpu}</td>
+                  <td className="mono">{proc.mem}</td>
+                  <td className="mono cmd" title={proc.command}>{proc.command}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {data.top_processes.map((proc, i) => (
-                  <tr key={i}>
-                    <td className="mono">{proc.pid}</td>
-                    <td>{proc.user}</td>
-                    <td className="mono">{proc.cpu}</td>
-                    <td className="mono">{proc.mem}</td>
-                    <td className="mono cmd">{proc.command}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
 
       {loading && !data && <div className="sp-loading">{t('monitor.loadingData')}</div>}
@@ -180,10 +182,10 @@ export default function MonitorPanel({ sessionId, isActive = true, isWindows }: 
   )
 }
 
-function gaugeColor(percent: number): string {
+function gaugeColor(percent: number, normal = 'var(--green)'): string {
   if (percent > 90) return 'var(--red)'
   if (percent > 70) return 'var(--yellow)'
-  return 'var(--green)'
+  return normal
 }
 
 function formatMb(mb: number): string {
@@ -195,7 +197,7 @@ function GaugeCard({ label, percent, detail, color }: { label: string; percent: 
   return (
     <div className="monitor-gauge-card">
       <div className="monitor-gauge-label">{label}</div>
-      <div className="monitor-gauge-value" style={{ color }}>{percent}%</div>
+      <div className="monitor-gauge-value" style={{ color }}>{percent}<span>%</span></div>
       <div className="sp-progress-track">
         <div className="sp-progress-fill" style={{ width: `${percent}%`, background: color }} />
       </div>
@@ -214,29 +216,72 @@ function InfoCard({ label, value }: { label: string; value: string }) {
 }
 
 function MiniChart({ data }: { data: { cpu: number; mem: number; ts: number }[] }) {
-  const width = 600
-  const height = 80
-  const padding = 4
-
-  const stepX = data.length > 1 ? (width - padding * 2) / (data.length - 1) : 0
-
-  const cpuPath = data
-    .map((d, i) => `${i === 0 ? 'M' : 'L'}${padding + i * stepX},${height - padding - (d.cpu / 100) * (height - padding * 2)}`)
-    .join(' ')
-
-  const memPath = data
-    .map((d, i) => `${i === 0 ? 'M' : 'L'}${padding + i * stepX},${height - padding - (d.mem / 100) * (height - padding * 2)}`)
-    .join(' ')
+  const { t } = useTranslation()
+  const gradientId = useId()
+  const [selection, setSelection] = useState<number | null>(null)
+  const last = data.length - 1
+  const index = selection === null ? last : Math.min(selection, last)
+  const sample = data[index]
+  const x = last ? index * 100 / last : 100
+  const valueText = `${new Date(sample.ts).toLocaleTimeString()} · ${t('monitor.cpu')} ${sample.cpu}% · ${t('monitor.memory')} ${sample.mem}%`
 
   return (
-    <svg viewBox={`0 0 ${width} ${height}`} className="monitor-chart-svg">
-      {/* 网格线 */}
-      <line x1={padding} y1={height / 2} x2={width - padding} y2={height / 2} stroke="var(--bg-subtle)" strokeWidth="0.5" />
-      <line x1={padding} y1={padding} x2={padding} y2={height - padding} stroke="var(--bg-subtle)" strokeWidth="0.5" />
-      {/* CPU 曲线 */}
-      <path d={cpuPath} fill="none" stroke="var(--accent)" strokeWidth="1.5" />
-      {/* 内存曲线 */}
-      <path d={memPath} fill="none" stroke="var(--green)" strokeWidth="1.5" />
-    </svg>
+    <div className="monitor-plot">
+      <div className="monitor-axis" aria-hidden="true"><span>100%</span><span>50%</span><span>0%</span></div>
+      <div className="monitor-series" tabIndex={0} role="slider"
+        aria-label={t('monitor.cpuMemHistory', { count: data.length })}
+        aria-valuemin={1} aria-valuemax={data.length} aria-valuenow={index + 1} aria-valuetext={valueText}
+        onPointerMove={event => {
+          const rect = event.currentTarget.getBoundingClientRect()
+          setSelection(Math.max(0, Math.min(last, Math.round((event.clientX - rect.left) * last / rect.width))))
+        }}
+        onPointerLeave={() => setSelection(null)}
+        onBlur={() => setSelection(null)}
+        onFocus={() => setSelection(last)}
+        onKeyDown={event => {
+          if (event.key === 'Escape') { event.currentTarget.blur(); return }
+          if (!['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+          event.preventDefault()
+          if (event.key === 'Home') setSelection(0)
+          else if (event.key === 'End') setSelection(last)
+          else setSelection(Math.max(0, Math.min(last, index + (['ArrowLeft', 'ArrowDown'].includes(event.key) ? -1 : 1))))
+        }}>
+        <svg viewBox="0 0 600 100" className="monitor-chart-svg" preserveAspectRatio="none" aria-hidden="true">
+          {([0, 25, 50, 75, 100]).map(y => (
+            <path key={y} d={`M0 ${y}H600`} stroke="var(--border)" strokeDasharray={y % 50 ? '3 4' : undefined}
+              strokeWidth="1" vectorEffect="non-scaling-stroke" />
+          ))}
+          {last > 0 && (['cpu', 'mem'] as const).map(metric => {
+            const color = metric === 'cpu' ? 'var(--accent)' : 'var(--green)'
+            const path = data.map((point, i) => `${i ? 'L' : 'M'}${600 * i / last} ${100 - point[metric]}`).join(' ')
+            return (
+              <g key={metric}>
+                <defs>
+                  <linearGradient id={gradientId + metric} x1="0" y1="0" x2="0" y2="1">
+                    <stop stopColor={color} stopOpacity=".16" />
+                    <stop offset="1" stopColor={color} stopOpacity=".015" />
+                  </linearGradient>
+                </defs>
+                <path d={path + ' V100 H0 Z'} fill={`url(#${gradientId + metric})`} />
+                <path d={path} fill="none" stroke={color} strokeLinejoin="round" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+              </g>
+            )
+          })}
+        </svg>
+        <div className={`monitor-marker${selection !== null ? ' selected' : ''}`} style={{ left: `${x}%` }}>
+          <i style={{ bottom: `${sample.cpu}%` }} />
+          <i style={{ bottom: `${sample.mem}%` }} />
+          {selection !== null && <div className={`monitor-readout${x > 50 ? ' right' : ''}`}>
+            <strong>{new Date(sample.ts).toLocaleTimeString()}</strong>
+            <span>{t('monitor.cpu')} <b>{sample.cpu}%</b></span>
+            <span>{t('monitor.memory')} <b>{sample.mem}%</b></span>
+          </div>}
+        </div>
+      </div>
+      <div className="monitor-times" aria-hidden="true">
+        <span>{last > 0 && new Date(data[0].ts).toLocaleTimeString()}</span>
+        <span>{new Date(data[last].ts).toLocaleTimeString()}</span>
+      </div>
+    </div>
   )
 }

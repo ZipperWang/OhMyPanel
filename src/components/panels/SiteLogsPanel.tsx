@@ -1,3 +1,4 @@
+import Icon from '../icons'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { useTranslation } from 'react-i18next'
@@ -138,10 +139,10 @@ export default function SiteLogsPanel({ sessionId }: SiteLogsPanelProps) {
   return (
     <div className="site-logs-panel">
       <div className="site-logs-header">
-        <h2 className="site-logs-title">{t('logs.title')}</h2>
+        <h2 className="site-logs-title"><Icon name="fileText" className="panel-symbol" size={37} />{t('logs.title')}</h2>
         <div className="site-logs-toolbar">
           <select
-            className="site-logs-select"
+            className="site-logs-select" aria-label={t('nav.sites')}
             value={selectedSite}
             onChange={(e) => setSelectedSite(e.target.value)}
             disabled={sitesLoading}
@@ -155,7 +156,7 @@ export default function SiteLogsPanel({ sessionId }: SiteLogsPanelProps) {
 
           {logs.length > 0 && (
             <select
-              className="site-logs-select"
+              className="site-logs-select" aria-label={t('nav.logs')}
               value={selectedLog?.path || ''}
               onChange={(e) => {
                 const log = logs.find(l => l.path === e.target.value)
@@ -177,38 +178,39 @@ export default function SiteLogsPanel({ sessionId }: SiteLogsPanelProps) {
             max={10000}
             value={logLines}
             onChange={(e) => setLogLines(Math.max(10, Math.min(10000, Number(e.target.value))))}
-            title={t('logs.numberLines')}
+            aria-label={t('logs.numberLines')} title={t('logs.numberLines')}
           />
-
-          <input
-            className="site-logs-date-input"
-            type="datetime-local"
-            value={dateFrom}
-            onChange={(e) => setDateFrom(e.target.value)}
-            title={t('logs.fromDate')}
-          />
-          <span className="site-logs-date-sep">~</span>
-          <input
-            className="site-logs-date-input"
-            type="datetime-local"
-            value={dateTo}
-            onChange={(e) => setDateTo(e.target.value)}
-            title={t('logs.toDate')}
-          />
-          {(dateFrom || dateTo) && (
-            <button className="svc-cfg-btn" onClick={() => { setDateFrom(''); setDateTo('') }} title={t('logs.clearDateRange')}>
-              ✕
-            </button>
-          )}
 
           <button className="svc-cfg-btn" onClick={readLog} disabled={!selectedLog}>
-            {t('logs.refresh')}
+            <Icon name="refresh" size={15} />{t('logs.refresh')}
           </button>
         </div>
 
         <div className="site-logs-search">
+          <div className="site-logs-range">
+            <input
+              className="site-logs-date-input"
+              type="datetime-local"
+              value={dateFrom}
+              onChange={(e) => setDateFrom(e.target.value)}
+              aria-label={t('logs.fromDate')} title={t('logs.fromDate')}
+            />
+            <span className="site-logs-date-sep">–</span>
+            <input
+              className="site-logs-date-input"
+              type="datetime-local"
+              value={dateTo}
+              onChange={(e) => setDateTo(e.target.value)}
+              aria-label={t('logs.toDate')} title={t('logs.toDate')}
+            />
+            {(dateFrom || dateTo) && (
+              <button className="svc-cfg-btn" onClick={() => { setDateFrom(''); setDateTo('') }} title={t('logs.clearDateRange')} aria-label={t('logs.clearDateRange')}>
+                <Icon name="x" size={15} />
+              </button>
+            )}
+          </div>
           <input
-            className="site-logs-search-input"
+            className="site-logs-search-input" type="search" aria-label={t('logs.searchPlaceholder')}
             placeholder={t('logs.searchPlaceholder')}
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
@@ -228,16 +230,9 @@ export default function SiteLogsPanel({ sessionId }: SiteLogsPanelProps) {
         <div className="site-logs-status">{t('logs.noLogFiles', { domain: selectedSite })}</div>
       )}
 
-      {/* ponytail：搜索结果提示 */}
-      {searchTerm && (
-        <div style={{ color: 'var(--red)', marginBottom: '8px', fontSize: '14px' }}>
-          {t('logs.searchResultsHint')}
-        </div>
-      )}
-
-      <pre ref={logRef} className="site-logs-content">
-        {logLoading ? t('logs.loadingContent') : filteredContent || t('logs.selectToView')}
-      </pre>
+      {selectedLog && <pre ref={logRef} className="site-logs-content">
+        {logLoading ? t('logs.loadingContent') : filteredContent || t(searchTerm ? 'terminal.search.noResults' : 'common.noData')}
+      </pre>}
     </div>
   )
 }

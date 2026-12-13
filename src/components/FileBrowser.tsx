@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, useImperativeHandle, forwardRef } from 'react'
+import { lazy, Suspense, useState, useEffect, useLayoutEffect, useId, useCallback, useRef, useMemo, useImperativeHandle, forwardRef } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
@@ -170,44 +170,6 @@ function readRecentFolders(key: string | null, fallback: string[] = []): string[
   return fallback
 }
 
-// SVG 图标
-const FolderIcon = () => (
-  <svg width="48" height="48" viewBox="0 0 48 48" fill="none">
-    <path d="M4 10C4 8.89543 4.89543 8 6 8H18L22 12H42C43.1046 12 44 12.8954 44 14V38C44 39.1046 43.1046 40 42 40H6C4.89543 40 4 39.1046 4 38V10Z" fill="#E8A838"/>
-    <path d="M4 14H44V38C44 39.1046 43.1046 40 42 40H6C4.89543 40 4 39.1046 4 38V14Z" fill="#F5C451"/>
-  </svg>
-)
-
-const FileIcon = () => (
-  <svg width="48" height="48" viewBox="0 0 48 48" fill="none">
-    <path d="M10 4H30L40 14V42C40 43.1046 39.1046 44 38 44H10C8.89543 44 8 43.1046 8 42V6C8 4.89543 8.89543 4 10 4Z" fill="#3B4252"/>
-    <path d="M30 4L40 14H32C30.8954 14 30 13.1046 30 12V4Z" fill="#4C566A"/>
-    <path d="M14 22H34M14 28H34M14 34H26" stroke="#8892A8" strokeWidth="1.5" strokeLinecap="round"/>
-  </svg>
-)
-
-const SymlinkIcon = () => (
-  <svg width="48" height="48" viewBox="0 0 48 48" fill="none">
-    <path d="M10 4H30L40 14V42C40 43.1046 39.1046 44 38 44H10C8.89543 44 8 43.1046 8 42V6C8 4.89543 8.89543 4 10 4Z" fill="#2E3440"/>
-    <path d="M30 4L40 14H32C30.8954 14 30 13.1046 30 12V4Z" fill="#4C566A"/>
-    <path d="M20 20L28 24L20 28" stroke="#88C0D0" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-    <path d="M28 24H16" stroke="#88C0D0" strokeWidth="2" strokeLinecap="round"/>
-  </svg>
-)
-
-const BackIcon = () => (
-  <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-    <path d="M7.78 1.22a.75.75 0 0 1 0 1.06L4.56 5.5H12a.75.75 0 0 1 0 1.5H4.56l3.22 3.22a.75.75 0 1 1-1.06 1.06l-4.5-4.5a.75.75 0 0 1 0-1.06l4.5-4.5a.75.75 0 0 1 1.06 0Z"/>
-  </svg>
-)
-
-const RefreshIcon = () => (
-  <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
-    <path d="M8 3a5 5 0 0 0-4.546 2.914.5.5 0 1 1-.908-.418A6 6 0 0 1 14 8a.5.5 0 0 1-1 0 5 5 0 0 0-5-5Z"/>
-    <path d="M8 13a5 5 0 0 0 4.546-2.914.5.5 0 1 1 .908.418A6 6 0 0 1 2 8a.5.5 0 0 1 1 0 5 5 0 0 0 5 5Z"/>
-  </svg>
-)
-
 export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrowser({ sessionId, isActive = true, shell = 'posix', connHost, connUsername, jumpToPath, onCdHere, onPendingChange, onStartUpload, onNavigateToSoftware }, ref) {
   const { t } = useTranslation()
   const isWindows = shell !== 'posix'
@@ -268,7 +230,14 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
   const [dragGhost, setDragGhost] = useState<{ name: string; isDir: boolean; x: number; y: number } | null>(null)
   const [draggingName, setDraggingName] = useState<string | null>(null)
   const [pathInputValue, setPathInputValue] = useState('/')
+  const segments = currentPath.split('/').filter(Boolean)
+  const folderPaint = useId()
   const [searchQuery, setSearchQuery] = useState('')
+  const [listView, setListView] = useState(() => {
+    try { return localStorage.getItem('file_view') === 'list' } catch { return false }
+  })
+  const [sort, setSort] = useState<{ key: 'name' | 'size' | 'mtime'; ascending: boolean }>({ key: 'name', ascending: true })
+  const searchRef = useRef<HTMLInputElement>(null)
   const dragStartPos = useRef<{ x: number; y: number } | null>(null)
   const isDragging = useRef(false)
   const pathInputRef = useRef<HTMLInputElement>(null)
@@ -290,10 +259,15 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
 
   // ponytail：客户端文件名过滤，无需往返后端
   const filteredFiles = useMemo(() => {
-    if (!searchQuery) return files
     const q = searchQuery.toLowerCase()
-    return files.filter(f => f.name.toLowerCase().includes(q))
-  }, [files, searchQuery])
+    const entries = q ? files.filter(f => f.name.toLowerCase().includes(q)) : files
+    if (!listView || (sort.key === 'name' && sort.ascending)) return entries
+    return [...entries].sort((a, b) => {
+      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1
+      const diff = sort.key === 'name' ? a.name.localeCompare(b.name) : a[sort.key] - b[sort.key]
+      return sort.ascending ? diff : -diff
+    })
+  }, [files, searchQuery, listView, sort])
 
   // 辅助函数：解析文件条目的完整远程路径
   const resolvePath = useCallback((entry: FileEntry) =>
@@ -501,6 +475,10 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     }
     return true
   }, [sessionId, directoryScope, currentPath, pathKey, recentFoldersKey, showToast, t, isWindows])
+
+  useLayoutEffect(() => {
+    if (gridRef.current) gridRef.current.scrollTop = 0
+  }, [currentPath])
 
   const refreshVisibleDirectory = useCallback((path: string) => navigateTo(path, { backgroundRefresh: true }), [navigateTo])
 
@@ -896,13 +874,18 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
   const handleGoToPath = async () => {
     const p = pathInputValue.trim() || '/'
     const target = p.startsWith('/') ? p : '/' + p
-    await navigateTo(target, { keepPathInputOnError: true })
+    if (await navigateTo(target, { keepPathInputOnError: true }) && document.activeElement === pathInputRef.current) {
+      fileBrowserRef.current?.focus()
+    }
   }
 
   const moveInDirectoryHistory = (direction: -1 | 1) => {
     const index = directoryHistory.index + direction
     const path = directoryHistory.paths[index]
-    if (path) void navigateTo(path, { historyIndex: index })
+    if (path) {
+      fileBrowserRef.current?.focus({ preventScroll: true })
+      void navigateTo(path, { historyIndex: index })
+    }
   }
 
   const copyRemotePaths = async (paths: string[]) => {
@@ -1026,6 +1009,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
   }, [sessionId, currentPath, showToast, refreshVisibleDirectory, selectedFiles, files])
 
   const handleItemClick = (entry: FileEntry, e: React.MouseEvent) => {
+    fileBrowserRef.current?.focus({ preventScroll: true })
     if (e.ctrlKey || e.metaKey) {
       // 切换单个选中状态
       setSelectedFiles(prev => {
@@ -1037,11 +1021,11 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
       setLastClickedFile(entry.name)
     } else if (e.shiftKey && lastClickedFile) {
       // 范围选择
-      const lastIdx = files.findIndex(f => f.name === lastClickedFile)
-      const currIdx = files.findIndex(f => f.name === entry.name)
+      const lastIdx = filteredFiles.findIndex(f => f.name === lastClickedFile)
+      const currIdx = filteredFiles.findIndex(f => f.name === entry.name)
       if (lastIdx >= 0 && currIdx >= 0) {
         const [start, end] = [Math.min(lastIdx, currIdx), Math.max(lastIdx, currIdx)]
-        setSelectedFiles(new Set(files.slice(start, end + 1).map(f => f.name)))
+        setSelectedFiles(new Set(filteredFiles.slice(start, end + 1).map(f => f.name)))
       }
     } else {
       // 单选
@@ -1683,8 +1667,21 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const el = e.target
-      if ((editor && !editor.minimized) || e.defaultPrevented || !(el instanceof HTMLElement) || !fileBrowserRef.current?.contains(el)) return
-      if (el.closest('.fb-dialog-overlay, input, textarea, select') || el.isContentEditable) return
+      if (!isActive || (editor && !editor.minimized) || e.defaultPrevented || !(el instanceof HTMLElement) || !fileBrowserRef.current?.contains(el)) return
+      if (el.closest('.fb-dialog-overlay') || e.isComposing || el.isContentEditable) return
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && ['f', 'l'].includes(e.key.toLowerCase())) {
+        e.preventDefault()
+        const input = e.key.toLowerCase() === 'f' ? searchRef.current : pathInputRef.current
+        input?.focus()
+        input?.select()
+        return
+      }
+      if (e.key === 'Escape' && uploadMenuOpen) {
+        setUploadMenuOpen(false)
+        fileBrowserRef.current.focus()
+        return
+      }
+      if (el.closest('input, textarea, select') || loading) return
 
       if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
         e.preventDefault()
@@ -1702,9 +1699,29 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
         e.preventDefault()
         navigateTo(currentPath)
       }
-      if (e.ctrlKey && e.key === 'a') {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
         e.preventDefault()
-        setSelectedFiles(new Set(files.map(f => f.name)))
+        setSelectedFiles(new Set(filteredFiles.map(f => f.name)))
+      }
+      if (e.key === 'Escape') {
+        setSelectedFiles(new Set())
+        setLastClickedFile(null)
+        setContextMenu(null)
+        setBgContextMenu(null)
+      }
+      if (el === fileBrowserRef.current && filteredFiles.length && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey &&
+        ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
+        e.preventDefault()
+        const grid = gridRef.current
+        if (!grid) return
+        const columns = listView ? 1 : getComputedStyle(grid).gridTemplateColumns.split(' ').length
+        const delta = e.key === 'ArrowDown' ? columns : e.key === 'ArrowUp' ? -columns : e.key === 'ArrowLeft' ? -1 : 1
+        const index = filteredFiles.findIndex(entry => entry.name === lastClickedFile)
+        const next = e.key === 'End' ? filteredFiles.length - 1 : e.key === 'Home' || index < 0 ? 0 : Math.max(0, Math.min(filteredFiles.length - 1, index + delta))
+        const name = filteredFiles[next].name
+        setLastClickedFile(name)
+        setSelectedFiles(new Set([name]))
+        grid.querySelectorAll<HTMLElement>('[data-fb-name]')[next]?.scrollIntoView({ block: 'nearest' })
       }
       if (e.ctrlKey && e.key === 'c' && selectedFiles.size > 0) {
         e.preventDefault()
@@ -1733,10 +1750,11 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [currentPath, selectedFiles, files, navigateTo, editor, directoryHistory, clipboard, resolvePath, getSelectedEntries, t]) // eslint-disable-line
+  }, [currentPath, selectedFiles, files, navigateTo, editor, directoryHistory, clipboard, resolvePath, getSelectedEntries, t, isActive, uploadMenuOpen, filteredFiles, listView, lastClickedFile, loading])
 
   const goUp = () => {
     if (currentPath === '/') return
+    fileBrowserRef.current?.focus({ preventScroll: true })
     const parts = currentPath.split('/')
     parts.pop()
     navigateTo(parts.join('/') || '/')
@@ -1780,7 +1798,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
     // 仅在网格空白区域开始框选（左键且不在文件项上）
     if (e.button !== 0) return
     const target = e.target as HTMLElement
-    if (target.closest('[data-fb-name]')) return // 点击了文件项
+    if (target.closest('[data-fb-name], .fb-list-head, button')) return
     // 清除选中状态并开始框选
     if (!e.ctrlKey && !e.shiftKey) {
       setSelectedFiles(new Set())
@@ -1810,6 +1828,14 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
       className={`file-browser ${dropActive ? 'fb-drop-active' : ''}`}
       {...gridDragHandlers}
     >
+      <svg width="0" height="0" aria-hidden="true" style={{ position: 'absolute' }}>
+        <defs>
+          <linearGradient id={folderPaint} x1="0" x2="0" y1="0" y2="1">
+            <stop stopColor="#ffda77" />
+            <stop offset="1" stopColor="#f8b535" />
+          </linearGradient>
+        </defs>
+      </svg>
       {/* 操作日志浮动面板 */}
       {operationLog && (
         <div className="fb-delete-log fb-archive-log">
@@ -1865,7 +1891,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
           aria-keyshortcuts="Alt+ArrowLeft"
           title={`${t('files.goBack')} (Alt+←)`}
         >
-          <BackIcon />
+          <Icon name="arrowRight" />
         </button>
         <button
           type="button"
@@ -1876,30 +1902,54 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
           aria-keyshortcuts="Alt+ArrowRight"
           title={`${t('files.goForward')} (Alt+→)`}
         >
-          <BackIcon />
+          <Icon name="arrowRight" />
         </button>
         <button type="button" className="fb-btn fb-up-button" onClick={goUp} disabled={currentPath === '/'} title={t('files.goUp')} aria-label={t('files.goUp')}>
-          <BackIcon />
+          <Icon name="arrowRight" />
         </button>
         <button type="button" className="fb-btn" onClick={() => navigateTo(currentPath, { forceRefresh: true })} title={t('files.refresh')} aria-label={t('files.refresh')}>
-          <RefreshIcon />
+          <Icon name="refresh" size={15} className={loading ? 'spin' : undefined} />
         </button>
 
         <div className="fb-path-edit">
-          <input
-            ref={pathInputRef}
-            className="fb-path-input"
-            value={pathInputValue}
-            onChange={(e) => setPathInputValue(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                handleGoToPath()
-              } else if (e.key === 'Escape') {
-                setPathInputValue(currentPath)
-              }
-            }}
-            onFocus={() => setPathInputValue(currentPath)}
-          />
+          <div className="fb-location" dir="ltr">
+            <input
+              ref={pathInputRef}
+              className="fb-path-input"
+              aria-label={t('common.path')}
+              aria-keyshortcuts="Control+l"
+              spellCheck={false}
+              value={pathInputValue}
+              onChange={event => setPathInputValue(event.target.value)}
+              onKeyDown={event => {
+                if (event.nativeEvent.isComposing) return
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  void handleGoToPath()
+                } else if (event.key === 'Escape') {
+                  setPathInputValue(currentPath)
+                  fileBrowserRef.current?.focus()
+                }
+              }}
+              onFocus={() => setPathInputValue(currentPath)}
+            />
+            <div className="fb-crumbs" onClick={() => fileBrowserRef.current?.focus({ preventScroll: true })}>
+              <div dir="ltr">
+                {segments.length ? <button onClick={() => void navigateTo('/')} title="/" aria-label="/"><Icon name="hardDrive" size={15} /></button> : <span>/</span>}
+                {segments.map((name, index) => {
+                  const path = '/' + segments.slice(0, index + 1).join('/')
+                  return (
+                    <div key={path}>
+                      <Icon name="chevronRight" size={13} />
+                      {index === segments.length - 1 ? <span>{name}</span> : (
+                        <button title={path} onClick={() => void navigateTo(path)}>{name}</button>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
           <button
             type="button"
             className="fb-btn fb-copy-current-path"
@@ -1908,10 +1958,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
             title={t('files.copyRemotePath')}
             aria-label={t('files.copyRemotePath')}
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
-              <rect x="8" y="8" width="12" height="12" rx="2" />
-              <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
-            </svg>
+            <Icon name="copy" />
           </button>
           <div
             className="fb-bookmarks fb-folder-menus"
@@ -1929,10 +1976,11 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
               className="fb-btn fb-btn-favorites"
               onClick={() => setOpenFolderMenu(openFolderMenu === 'favorites' ? null : 'favorites')}
               title={t('files.favorites')}
+              aria-label={t('files.favorites')}
               aria-expanded={openFolderMenu === 'favorites'}
               aria-haspopup="menu"
             >
-              {t('files.favorites')}
+              <Icon name="star" size={15} /><span>{t('files.favorites')}</span>
             </button>
             <button
               type="button"
@@ -2005,27 +2053,76 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
           </div>
         </div>
 
-        <div className="fb-search-box">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="#656d76"><path d="M11.742 10.344a6.5 6.5 0 1 0-1.397 1.398h-.001l3.85 3.85a1 1 0 0 0 1.415-1.414l-3.85-3.85zm-5.242.656a5 5 0 1 1 0-10 5 5 0 0 1 0 10z"/></svg>
-          <input
-            className="fb-search-input"
-            placeholder={t('files.searchPlaceholder')}
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
-          {searchQuery && (
-            <button className="fb-search-clear" onClick={() => setSearchQuery('')}>✕</button>
+      </div>
+      <div className="fb-actions">
+        <div className="fb-upload">
+          <button className="ui-btn primary fb-upload-btn" aria-expanded={uploadMenuOpen}
+            onClick={event => { event.stopPropagation(); setUploadMenuOpen(value => !value) }}>
+            <Icon name="upload" />{t('common.upload')}<Icon name="chevronDown" size={13} />
+          </button>
+          {uploadMenuOpen && (
+            <div className="ui-popover fb-upload-menu">
+              <button className="ui-menu-item" onClick={handleUploadFilesBtn}><Icon name="fileText" />{t('files.uploadFiles')}</button>
+              <button className="ui-menu-item" onClick={handleUploadFolder}><Icon name="folder" />{t('files.uploadFolder')}</button>
+              <div className="fb-upload-menu-hint">{t('files.dragUploadEnabled')}</div>
+            </div>
           )}
         </div>
-        <div className="fb-count">
-          {searchQuery ? `${filteredFiles.length}/${files.length}` : files.length} {t('files.items')}
+        <button className="ui-btn ghost" onClick={handleNewFolder} title={t('files.newFolder')} aria-label={t('files.newFolder')}>
+          <Icon name="folderPlus" /><span>{t('files.newFolder')}</span>
+        </button>
+        <button className="ui-btn ghost" onClick={handleNewFile} title={t('files.newFile')} aria-label={t('files.newFile')}>
+          <Icon name="fileText" /><span>{t('files.newFile')}</span>
+        </button>
+        {onCdHere && <button className="ui-btn ghost" onClick={() => onCdHere(currentPath)} title={t('files.cdHere')} aria-label={t('files.cdHere')}>
+          <Icon name="terminal" /><span>{t('files.cdHere')}</span>
+        </button>}
+        <label className="ui-search fb-search-box">
+          <Icon name="search" size={15} />
+          <input type="search" ref={searchRef} className="fb-search-input" aria-label={t('files.searchPlaceholder')}
+            aria-keyshortcuts="Control+f" placeholder={t('files.searchPlaceholder')} spellCheck={false}
+            value={searchQuery} onChange={event => {
+              setSearchQuery(event.target.value)
+              setSelectedFiles(new Set())
+              setLastClickedFile(null)
+              if (gridRef.current) gridRef.current.scrollTop = 0
+            }}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing) return
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                setSearchQuery('')
+                fileBrowserRef.current?.focus()
+              }
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                fileBrowserRef.current?.focus()
+                if (filteredFiles.length === 1) handleItemDoubleClick(filteredFiles[0])
+              }
+            }} />
+        </label>
+        <div className="ui-view-switch">
+          {(['grid', 'list'] as const).map(view => (
+            <button key={view} className="ui-icon-btn" aria-pressed={listView === (view === 'list')}
+              title={t('common.' + view)} aria-label={t('common.' + view)}
+              onClick={() => {
+                setListView(view === 'list')
+                try { localStorage.setItem('file_view', view) } catch {}
+                fileBrowserRef.current?.focus()
+              }}>
+              <Icon name={view === 'list' ? 'list' : 'dashboard'} />
+            </button>
+          ))}
         </div>
       </div>
 
       {/* 文件网格 */}
+      {loading && <div className="fb-progress" role="status" aria-label={t('common.loading')} />}
       <div
         ref={gridRef}
-        className={`fb-grid ${dropActive ? 'fb-grid-drop-active' : ''}`}
+        aria-busy={loading}
+        inert={loading}
+        className={`fb-grid ${listView ? 'fb-list' : ''} ${dropActive ? 'fb-grid-drop-active' : ''}`}
         onDoubleClick={(e) => {
           if (e.target === e.currentTarget) { navigateTo(currentPath) }
         }}
@@ -2046,7 +2143,7 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
         onMouseDown={handleGridMouseDown}
       >
         {dropActive && <div className="fb-drop-overlay"> {t('files.dropFilesHere')}</div>}
-        {loading && <div className="fb-loading">{t('common.loading')}</div>}
+
         {!loading && !jumpToPath && filteredFiles.length === 0 && !dropActive && (
           <div className="fb-empty-container">
             <div className="fb-empty">{searchQuery ? t('files.noSearchResults') : t('files.emptyDir')}</div>
@@ -2055,17 +2152,23 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
               onClick={() => navigateTo(currentPath, { forceRefresh: true })}
               title={t('files.refresh')}
             >
-              <RefreshIcon /> {t('files.refresh')}
+              <Icon name="refresh" size={15} /> {t('files.refresh')}
             </button>
           </div>
         )}
-        {searchQuery && !loading && filteredFiles.length > 0 && (
-          <div className="fb-search-hint">
-            {t('files.searchResultsHint')}
-            <button className="fb-search-hint-close" onClick={() => setSearchQuery('')}>✕</button>
+        {listView && filteredFiles.length > 0 && (
+          <div className="fb-list-head">
+            {(['name', 'size', 'mtime'] as const).map(key => (
+              <button key={key} onClick={() => setSort({ key, ascending: sort.key !== key || !sort.ascending })}>
+                {t(key === 'name' ? 'common.name' : key === 'size' ? 'common.size' : 'files.modified')}
+                {sort.key === key && <Icon name="chevronDown" size={14} className={sort.ascending ? 'ascending' : ''} />}
+              </button>
+            ))}
+            <span className="fb-permissions">{t('files.permissions')}</span>
+            <span className="fb-owner">{t('files.owner')}</span>
           </div>
         )}
-        {!loading && filteredFiles.map((entry) => (
+        {filteredFiles.map((entry) => (
           <div
             key={entry.name}
             className={`fb-item ${selectedFiles.has(entry.name) ? 'selected' : ''} ${draggingName === entry.name ? 'fb-item-dragging' : ''} ${clipboard?.paths.includes(currentPath === '/' ? `/${entry.name}` : `${currentPath}/${entry.name}`) && clipboard.mode === 'cut' ? 'fb-item-cut' : ''} ${dragOverTarget === entry.name ? (entry.isDir ? 'fb-item-dragover fb-item-dropinto' : 'fb-item-dragover') : ''}`}
@@ -2076,10 +2179,28 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
             data-fb-name={entry.name}
             data-fb-isdir={entry.isDir ? 'true' : 'false'}
           >
-            <div className="fb-icon">
-              {entry.isDir ? <FolderIcon /> : entry.isSymlink ? <SymlinkIcon /> : <FileIcon />}
+            <div className="fb-icon" aria-hidden="true" data-ext={entry.isDir ? undefined : getFileExtension(entry.name)}>
+              <svg viewBox="0 0 48 48" fill="none">
+                {entry.isDir ? <>
+                  <path d="M3 12a4 4 0 0 1 4-4h10q2 0 3.5 1.5l2 2Q24 13 26 13h15a4 4 0 0 1 4 4v19a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z" fill="#ed9223" />
+                  <rect x="6" y="15" width="36" height="20" rx="3" fill="#fff6da" />
+                  <path d="M2 21a3 3 0 0 1 3-3h38a3 3 0 0 1 3 3l-1 15q-.5 4-4.5 4h-33Q3.5 40 3 36Z" fill={`url(#${folderPaint})`} stroke="#df9226" strokeOpacity=".35" />
+                  <path d="M5 19h38" stroke="#fff1bc" strokeLinecap="round" />
+                </> : <>
+                  <path d="M12 4h15l12 12v24a4 4 0 0 1-4 4H12a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4Z" fill="var(--paper)" stroke="currentColor" strokeWidth="1.4" />
+                  <path d="M27 4v9a3 3 0 0 0 3 3h9" fill="currentColor" fillOpacity=".35" stroke="currentColor" strokeWidth="1.4" />
+                  <path d={entry.isSymlink ? 'M16 31v-4h15m-5-5 5 5-5 5' : 'M15 22h16M15 28h16M15 34h10'}
+                    stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" />
+                </>}
+              </svg>
             </div>
             <div className="fb-name" title={entry.name}>{entry.name}</div>
+            {listView && <>
+              <span>{entry.isDir ? '—' : entry.size ? formatSize(entry.size) : '0 B'}</span>
+              <span>{formatTime(entry.mtime)}</span>
+              <span className="fb-permissions">{entry.permissions}</span>
+              <span className="fb-owner" title={entry.owner}>{entry.owner}</span>
+            </>}
           </div>
         ))}
       </div>
@@ -2103,18 +2224,21 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
 
       {/* 状态栏 */}
       <div className="fb-status">
-        <span>{currentPath}</span>
-        {selectedFiles.size > 0 && <span className="fb-selected-info">
+        <span className="fb-count">{searchQuery ? `${filteredFiles.length}/${files.length}` : files.length} {t('files.items')}</span>
+        {selectedFiles.size > 0 ? <span className="fb-selected-info">
           {(() => {
             const sel = getSelectedEntries()
             if (sel.length === 0) return ''
             if (sel.length === 1) {
               const f = sel[0]
-              return f.isDir ? `[dir] ${f.permissions}` : `${formatSize(f.size)}  ${f.permissions}  ${formatTime(f.mtime)}`
+              return f.isDir ? `[${t('files.dir')}] ${f.permissions}` : `${formatSize(f.size)}  ${f.permissions}  ${formatTime(f.mtime)}`
             }
             const totalSize = sel.reduce((s, f) => s + (f.isDir ? 0 : f.size), 0)
             return `${sel.length} ${t('files.selected')} (${formatSize(totalSize)})`
           })()}
+        </span> : <span className="fb-status-path" title={currentPath}>{currentPath}</span>}
+        {cacheTime && <span className="fb-status-cache" title={t('common.lastRefresh') + ' · ' + new Date(cacheTime).toLocaleString()}>
+          <Icon name="clock" size={13} />{new Date(cacheTime).toLocaleTimeString()}
         </span>}
       </div>
 
@@ -2700,37 +2824,9 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
         </div>
       )}
 
-      {/* 上传菜单 */}
-      {uploadMenuOpen && (
-        <div className="fb-upload-menu">
-          <div className="fb-upload-menu-item" onClick={() => { handleUploadFilesBtn(); setUploadMenuOpen(false) }}>
-            {t('files.uploadFiles')}
-          </div>
-          <div className="fb-upload-menu-item" onClick={() => { handleUploadFolder(); setUploadMenuOpen(false) }}>
-            {t('files.uploadFolder')}
-          </div>
-          <div className="fb-upload-menu-hint">{t('files.dragUploadEnabled')}</div>
-        </div>
-      )}
-
       {/* ponytail：隐藏的原生输入框，与拖放使用相同的延迟 File API */}
       <input ref={folderInputRef} type="file" {...{ webkitdirectory: '', directory: '' } as any} style={{ display: 'none' }} onChange={handleFolderInputChange} />
       <input ref={filesInputRef} type="file" multiple style={{ display: 'none' }} onChange={handleFilesInputChange} />
-
-      {/* 上传浮动按钮 */}
-      <button
-        className="fb-upload-btn"
-        onClick={(e) => { e.stopPropagation(); setUploadMenuOpen(v => !v) }}
-        title={t('common.upload')}
-      >+</button>
-
-      {/* 状态栏 */}
-      <div className="fb-status-bar">
-        <span className="fb-status-path">{currentPath}</span>
-        <span className="fb-status-cache">
-          {cacheTime ? new Date(cacheTime).toLocaleString() : '—'}
-        </span>
-      </div>
     </div>
   ) : (
     <div className="file-browser fb-not-connected">
@@ -2795,16 +2891,16 @@ export default forwardRef<FileBrowserHandle, FileBrowserProps>(function FileBrow
                   </button>
                 )}
                 {editor.minimized ? (
-                  <button className="fb-editor-btn maximize" title={t('files.restore')} aria-label={t('files.restore')}>❐</button>
+                  <button className="fb-editor-btn maximize" title={t('files.restore')} aria-label={t('files.restore')}><Icon name="expand" size={15} /></button>
                 ) : (
                   <>
-                    <button className="fb-editor-btn minimize" onClick={() => { setEditor(prev => prev && { ...prev, minimized: true }); fileBrowserRef.current?.focus() }} title={t('files.minimize')} aria-label={t('files.minimize')}>—</button>
+                    <button className="fb-editor-btn minimize" onClick={() => { setEditor(prev => prev && { ...prev, minimized: true }); fileBrowserRef.current?.focus() }} title={t('files.minimize')} aria-label={t('files.minimize')}><Icon name="minus" size={15} /></button>
                     <button className="fb-editor-btn maximize" onClick={() => setEditor(prev => prev && { ...prev, maximized: !prev.maximized })} title={editor.maximized ? t('files.restore') : t('files.maximize')} aria-label={editor.maximized ? t('files.restore') : t('files.maximize')}>
-                      {editor.maximized ? '❐' : '▢'}
+                      <Icon name={editor.maximized ? 'shrink' : 'expand'} size={15} />
                     </button>
                   </>
                 )}
-                <button className="fb-editor-btn close" onClick={(e) => { e.stopPropagation(); closeEditor() }} title={t('common.close')} aria-label={t('common.close')}>✕</button>
+                <button className="fb-editor-btn close" onClick={(e) => { e.stopPropagation(); closeEditor() }} title={t('common.close')} aria-label={t('common.close')}><Icon name="x" /></button>
               </div>
             </div>
             {editorSessionChanged && !editor.minimized && (

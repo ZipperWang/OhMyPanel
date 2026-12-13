@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef } from 'react'
+import Icon from '../icons'
+import { useState, useEffect } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { useTranslation } from 'react-i18next'
 import ServiceUnavailable from './ServiceUnavailable'
@@ -66,9 +67,6 @@ export default function RedisPanel({ sessionId, onNavigateToSoftware }: RedisPan
   const [flushInput, setFlushInput] = useState('')
   
   const [creatingBackup, setCreatingBackup] = useState(false)
-  
-  // ponytail：跳过首次挂载时重复的 loadKeys（loadDbSizes 已经加载键）
-  const initialKeysLoaded = useRef(false)
   
   // 挂载时检查 Redis 状态
   useEffect(() => {
@@ -168,7 +166,6 @@ export default function RedisPanel({ sessionId, onNavigateToSoftware }: RedisPan
       setKeys(keyList)
       setCursor(nextCursor)
       setTotalKeys(sizes.find(d => d.db_index === db)?.key_count || 0)
-      initialKeysLoaded.current = true
     } catch (e) {
       setError(String(e))
     } finally {
@@ -178,7 +175,7 @@ export default function RedisPanel({ sessionId, onNavigateToSoftware }: RedisPan
   
   const loadKeys = async (resetCursor = true) => {
     if (!sessionId) return
-    
+    if (resetCursor) setSelectedKeys(new Set())
     setLoading(true)
     try {
       const scanCursor = resetCursor ? 0 : cursor
@@ -214,19 +211,14 @@ export default function RedisPanel({ sessionId, onNavigateToSoftware }: RedisPan
     }
   }
   
-  // 数据库变化时重新加载（跳过首次挂载，loadDbSizes 已经加载键）
   useEffect(() => {
     if (redisStatus === 'running' && dbSizes.length > 0) {
-      if (initialKeysLoaded.current) {
-        initialKeysLoaded.current = false
-        return
-      }
-      loadKeys()
+      void loadKeys()
     }
-  }, [currentDb])
+  }, [currentDb, pageSize])
   
   const handleSearch = () => {
-    loadKeys(true)
+    if (!loading) void loadKeys(true)
   }
   
   const handleLoadMore = () => {
@@ -404,12 +396,12 @@ export default function RedisPanel({ sessionId, onNavigateToSoftware }: RedisPan
   
   const getTypeColor = (type: string): string => {
     switch (type) {
-      case 'string': return '#4CAF50'
-      case 'list': return '#2196F3'
-      case 'set': return '#FF9800'
-      case 'hash': return '#9C27B0'
-      case 'zset': return '#E91E63'
-      default: return '#666'
+      case 'string': return 'var(--green)'
+      case 'list': return 'var(--accent)'
+      case 'set': return 'var(--yellow)'
+      case 'hash': return 'var(--violet)'
+      case 'zset': return 'var(--red)'
+      default: return 'var(--text-muted)'
     }
   }
   
@@ -418,7 +410,7 @@ export default function RedisPanel({ sessionId, onNavigateToSoftware }: RedisPan
     return (
       <div className="panel-container">
         <div className="panel-header">
-          <h2>{t('redis.title')}</h2>
+          <h2><Icon name="layers" className="panel-symbol" size={37} />{t('redis.title')}</h2>
         </div>
         <ServiceUnavailable serviceName="Redis" onNavigate={onNavigateToSoftware} />
       </div>
@@ -430,19 +422,19 @@ export default function RedisPanel({ sessionId, onNavigateToSoftware }: RedisPan
       {/* 页头 */}
       <div className="panel-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <h2>{t('redis.title')}</h2>
+          <h2><Icon name="layers" className="panel-symbol" size={37} />{t('redis.title')}</h2>
           <span style={{ fontSize: '12px', color: 'var(--green)', fontWeight: 'bold' }}>
-            Redis {redisVersion} ▶
+            <span className="status-dot connected" /> Redis {redisVersion}
           </span>
         </div>
         <div style={{ display: 'flex', gap: '8px' }}>
           <button className="btn-primary" onClick={() => setShowAddDialog(true)}>
-            {t('redis.addKey')}
+            <Icon name="plus" />{t('redis.addKey')}
           </button>
           <button className="btn-secondary" onClick={() => { setShowBackupDialog(true); loadBackups(); }}>
             {t('redis.backupList')}
           </button>
-          <button className="btn-secondary" onClick={handleFlushDb}>
+          <button className="ui-btn ghost danger" onClick={handleFlushDb}>
             {t('redis.flushDatabase')}
           </button>
         </div>
@@ -462,23 +454,24 @@ export default function RedisPanel({ sessionId, onNavigateToSoftware }: RedisPan
       )}
       
       {/* 数据库标签页 */}
-      <div style={{ display: 'flex', overflowX: 'auto', gap: '4px', marginBottom: '16px', paddingBottom: '8px' }}>
+      <div className="redis-databases">
         {dbSizes.map((db) => (
           <button
             key={db.db_index}
-            className={`tab-btn ${currentDb === db.db_index ? 'active' : ''}`}
-            onClick={() => setCurrentDb(db.db_index)}
-            style={{
-              padding: '8px 16px',
-              border: 'none',
-              borderRadius: '4px',
-              backgroundColor: currentDb === db.db_index ? '#4CAF50' : '#2a2a2a',
-              color: currentDb === db.db_index ? '#fff' : '#ccc',
-              cursor: 'pointer',
-              whiteSpace: 'nowrap'
+            aria-pressed={currentDb === db.db_index}
+            disabled={loading || deleting || adding}
+            onClick={() => {
+              if (db.db_index === currentDb) return
+              setSelectedKeys(new Set())
+              setKeys([])
+              setCursor(0)
+              setTotalKeys(db.key_count)
+              setMsg('')
+              setLoading(true)
+              setCurrentDb(db.db_index)
             }}
           >
-            DB{db.db_index} [{db.key_count}]
+            DB{db.db_index} <span>{db.key_count}</span>
           </button>
         ))}
       </div>
@@ -500,19 +493,13 @@ export default function RedisPanel({ sessionId, onNavigateToSoftware }: RedisPan
           placeholder={searchType === 'key' ? t('redis.searchByKey') : t('redis.searchByValue')}
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          onKeyPress={(e) => e.key === 'Enter' && handleSearch()}
+          onKeyDown={e => e.key === 'Enter' && !e.nativeEvent.isComposing && handleSearch()}
         />
-        <button className="btn-secondary" onClick={handleSearch}>
+        <button className="btn-secondary" onClick={handleSearch} disabled={loading}>
+          <Icon name="search" size={15} />
           {t('common.search')}
         </button>
       </div>
-      
-      {/* ponytail：搜索结果提示 */}
-      {searchQuery && (
-        <div style={{ color: 'var(--red)', marginBottom: '12px', fontSize: '14px' }}>
-          {t('redis.searchResultsHint')}
-        </div>
-      )}
       
       {/* 键表格 */}
       <div className="table-wrapper">
@@ -568,8 +555,8 @@ export default function RedisPanel({ sessionId, onNavigateToSoftware }: RedisPan
                       display: 'inline-block',
                       padding: '2px 8px',
                       borderRadius: '3px',
-                      backgroundColor: getTypeColor(keyInfo.data_type),
-                      color: '#fff',
+                      backgroundColor: 'var(--bg-subtle)',
+                      color: getTypeColor(keyInfo.data_type),
                       fontSize: '12px'
                     }}>
                       {keyInfo.data_type}
@@ -597,7 +584,7 @@ export default function RedisPanel({ sessionId, onNavigateToSoftware }: RedisPan
         <div className="batch-ops">
           <select 
             className="select-box"
-            disabled={selectedKeys.size === 0}
+            disabled={loading || deleting || selectedKeys.size === 0}
             onChange={(e) => {
               if (e.target.value === 'delete') {
                 handleBatchDelete()
@@ -635,14 +622,12 @@ export default function RedisPanel({ sessionId, onNavigateToSoftware }: RedisPan
           <select 
             className="page-size-select"
             value={pageSize}
-            onChange={(e) => {
-              setPageSize(Number(e.target.value))
-              loadKeys(true)
-            }}
+            disabled={loading}
+            onChange={e => setPageSize(Number(e.target.value))}
           >
-            <option value={50}>50/page</option>
-            <option value={100}>100/page</option>
-            <option value={200}>200/page</option>
+            <option value={50}>{t('database.perPage', { count: 50 })}</option>
+            <option value={100}>{t('database.perPage', { count: 100 })}</option>
+            <option value={200}>{t('database.perPage', { count: 200 })}</option>
           </select>
         </div>
       </div>
@@ -856,7 +841,6 @@ export default function RedisPanel({ sessionId, onNavigateToSoftware }: RedisPan
               </button>
               <button 
                 className="btn-primary"
-                style={{ backgroundColor: flushInput.toLowerCase() === 'redis' ? '#ff7b72' : undefined }}
                 onClick={confirmFlushDb}
                 disabled={flushInput.toLowerCase() !== 'redis'}
               >

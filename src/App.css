@@ -168,14 +168,22 @@
 
 /* ===== 文件浏览 ===== */
 .file-browser {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: var(--bg);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
   color: var(--text);
   overflow: hidden;
   position: relative;
+}
+
+.file-browser:focus-visible {
   outline: none;
+  border-color: var(--border-strong);
 }
 
 .file-browser.fb-drop-active {
@@ -207,7 +215,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 6px 10px;
+  padding: 11px 13px;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
@@ -241,8 +249,8 @@
 
 .fb-path-edit {
   display: flex;
-  flex: 1 1 360px;
-  min-width: 220px;
+  flex: 1 1 250px;
+  min-width: min(280px, 100%);
   align-items: center;
   gap: 6px;
   position: relative;
@@ -250,6 +258,7 @@
 
 .fb-path-input {
   flex: 1 1 auto;
+  height: 32px;
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
@@ -265,6 +274,7 @@
 
 .fb-path-input:focus {
   border-color: var(--accent-strong);
+  box-shadow: var(--focus-ring);
 }
 
 .fb-bookmarks {
@@ -299,8 +309,8 @@
   background: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: 6px;
-  min-width: 300px;
-  max-height: 300px;
+  min-width: min(300px, calc(100cqw - 32px));
+  max-height: min(300px, calc(100vh - 250px));
   overflow-y: auto;
   z-index: 100;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
@@ -352,83 +362,39 @@
   text-align: center;
 }
 
-.fb-count {
-  font-size: 11px;
-  color: var(--text-faint);
-  flex-shrink: 0;
-  margin-left: auto;
-}
-
-.fb-search-box {
+.fb-actions {
   display: flex;
-  flex: 0 1 160px;
   align-items: center;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 9px 13px;
+  border-bottom: 1px solid var(--border);
   background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 5px 8px;
-  min-width: 0;
-}
-.fb-search-box:focus-within {
-  border-color: var(--accent-strong);
-}
-.fb-search-input {
-  background: transparent;
-  border: none;
-  outline: none;
-  color: var(--text);
-  font-size: 12px;
-  width: 100%;
-  min-width: 60px;
-  max-width: 140px;
-}
-.fb-search-input::placeholder {
-  color: var(--text-muted);
-}
-.fb-search-clear {
-  background: none;
-  border: none;
-  color: var(--text-muted);
-  font-size: 10px;
-  cursor: pointer;
-  padding: 0 2px;
-  line-height: 1;
-}
-.fb-search-clear:hover {
-  color: var(--text);
 }
 
-.fb-search-hint {
-  grid-column: 1 / -1;
-  color: var(--red);
-  font-size: 12px;
-  padding: 4px 8px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.fb-actions .ui-btn {
+  padding-inline: 9px;
 }
-.fb-search-hint-close {
-  background: none;
-  border: none;
-  color: var(--red);
-  font-size: 11px;
-  cursor: pointer;
-  padding: 0 2px;
-  line-height: 1;
-  opacity: 0.7;
+
+.fb-actions .ui-btn.primary {
+  margin-right: 4px;
+  padding-inline: 12px;
 }
-.fb-search-hint-close:hover {
-  opacity: 1;
+
+.fb-actions .ui-search {
+  margin-inline-start: auto;
+  margin-inline-end: 5px;
+  flex: 0 1 clamp(140px, 21cqw, 260px);
+  height: 33px;
 }
 
 .fb-grid {
+  scroll-padding: 6px;
   flex: 1;
   overflow-y: auto;
-  padding: 8px;
-  padding-bottom: 26px; /* 为状态栏预留空间 */
+  padding: 14px;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(94px, 1fr));
   gap: 4px;
   align-content: start;
   position: relative;
@@ -465,16 +431,17 @@
   cursor: grab;
   transition: background 0.15s;
   user-select: none;
-  gap: 4px;
+  gap: 6px;
 }
 
 .fb-item:hover {
-  background: var(--bg-panel);
+  background: var(--bg-subtle);
 }
 
 .fb-item.selected {
-  background: var(--bg-subtle);
-  outline: 1px solid var(--border);
+  background: var(--accent-soft);
+  outline: 1px solid var(--accent-soft-strong);
+  outline-offset: -1px;
 }
 
 .fb-item.fb-item-dragging {
@@ -549,12 +516,13 @@ body.dragging-files * {
 }
 
 .fb-icon svg {
-  width: 48px;
-  height: 48px;
+  width: 44px;
+  height: 44px;
+  filter: drop-shadow(0 2px 1px rgb(39 46 64 / 8%));
 }
 
 .fb-name {
-  font-size: 12px;
+  font-size: 12.5px;
   text-align: center;
   word-break: break-word;
   line-height: 1.3;
@@ -567,18 +535,39 @@ body.dragging-files * {
 
 .fb-status {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  padding: 4px 10px;
+  gap: 16px;
+  padding: 7px 14px;
   background: var(--bg-panel);
   border-top: 1px solid var(--border);
-  font-size: 11px;
-  color: var(--text-faint);
+  font-size: 12px;
+  color: var(--text-muted);
   flex-shrink: 0;
 }
 
+.fb-count {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
 .fb-selected-info {
-  color: var(--text-muted);
+  color: var(--accent);
+}
+
+.fb-status-cache {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  margin-inline-start: auto;
+}
+
+.fb-status-path,
+.fb-selected-info {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-family: var(--font-mono);
 }
 
 .fb-loading,
@@ -626,11 +615,8 @@ body.dragging-files * {
 /* ===== 编辑器弹窗 ===== */
 .fb-editor-overlay {
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.75);
+  inset: 0;
+  background: var(--overlay);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -640,14 +626,14 @@ body.dragging-files * {
 .fb-editor {
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  width: 80%;
-  max-width: 900px;
-  height: 75vh;
+  border-radius: var(--radius-lg);
+  width: calc(100% - 48px);
+  max-width: 1150px;
+  height: calc(100% - 48px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
+  box-shadow: var(--shadow-lg);
   transition: width 0.2s, height 0.2s, max-width 0.2s, border-radius 0.2s;
 }
 
@@ -668,7 +654,7 @@ body.dragging-files * {
 .fb-editor-overlay.minimized {
   align-items: flex-end;
   justify-content: flex-start;
-  padding: 0 12px 12px 92px;
+  padding: 0 12px 12px 18px;
   background: transparent;
   pointer-events: none;
 }
@@ -700,11 +686,17 @@ body.dragging-files * {
 
 .fb-editor-actions {
   display: flex;
-  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
   flex-shrink: 0;
+  max-width: 100%;
 }
 
 .fb-editor-btn {
+  display: inline-grid;
+  place-items: center;
+  min-height: 30px;
   padding: 4px 12px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -890,7 +882,7 @@ body.dragging-files * {
   border-radius: 8px;
   padding: 4px 0;
   min-width: 150px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow-lg);
   animation: ctx-in 0.12s ease;
 }
 
@@ -914,7 +906,7 @@ body.dragging-files * {
 }
 
 .fb-context-item:hover {
-  background: var(--border);
+  background: var(--bg-hover);
 }
 
 .fb-context-item.danger {
@@ -1839,104 +1831,21 @@ body.dragging-files * {
   font-family: var(--font-mono);
 }
 
-/* 上传浮动按钮 */
-.fb-upload-btn {
-  position: absolute;
-  bottom: 32px;
-  left: 12px;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  background: var(--green-bg);
-  color: #fff;
-  font-size: 22px;
-  font-weight: 300;
-  line-height: 36px;
-  text-align: center;
-  border: none;
-  cursor: pointer;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-  z-index: 10;
-  transition: background 0.2s, transform 0.15s;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.fb-upload {
+  position: relative;
 }
 
-.fb-upload-btn:hover {
-  background: var(--green-strong);
-  transform: scale(1.1);
-}
-
-.fb-upload-btn:active {
-  transform: scale(0.95);
-}
-
-/* 上传菜单 */
-.fb-upload-menu {
-  position: absolute;
-  bottom: 74px;
-  left: 12px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
-  z-index: 11;
-  min-width: 150px;
-  overflow: hidden;
-}
-
-.fb-upload-menu-item {
-  padding: 10px 14px;
-  cursor: pointer;
-  font-size: 13px;
-  color: var(--text);
-  white-space: nowrap;
-  transition: background 0.15s;
-}
-
-.fb-upload-menu-item:hover {
-  background: var(--bg-subtle);
-}
-
-.fb-upload-menu-item + .fb-upload-menu-item {
-  border-top: 1px solid var(--border);
+.fb-upload .fb-upload-menu {
+  top: calc(100% + 6px);
+  left: 0;
+  max-width: calc(100cqw - 32px);
 }
 
 .fb-upload-menu-hint {
-  padding: 6px 14px;
-  font-size: 11px;
+  padding: 7px 10px 4px;
+  font-size: 12px;
   color: var(--text-muted);
   border-top: 1px solid var(--border);
-  white-space: nowrap;
-}
-
-/* 状态栏 */
-.fb-status-bar {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 22px;
-  background: var(--bg-panel);
-  border-top: 1px solid var(--border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 10px;
-  font-size: 11px;
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  z-index: 10;
-}
-.fb-status-path {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.fb-status-cache {
-  flex-shrink: 0;
-  margin-left: 12px;
 }
 
 /* ===== 右键菜单 ===== */
@@ -3401,6 +3310,27 @@ body.dragging-files * {
   color: var(--text);
 }
 
+.monitor-panel {
+  container-type: inline-size;
+}
+
+.monitor-panel .monitor-gauges {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@container (max-width: 650px) {
+  .monitor-panel .monitor-gauges { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container (max-width: 390px) {
+  .monitor-panel .monitor-gauges { grid-template-columns: 1fr; }
+}
+
+.monitor-gauges .monitor-info-value {
+  overflow-wrap: anywhere;
+}
+
 .monitor-controls {
   display: flex;
   align-items: center;
@@ -3408,6 +3338,9 @@ body.dragging-files * {
 }
 
 .monitor-uptime {
+  display: flex;
+  gap: 6px;
+  align-items: center;
   font-size: 12px;
   color: var(--text-faint);
   font-family: var(--font-mono);
@@ -3443,6 +3376,15 @@ body.dragging-files * {
   margin-bottom: 16px;
 }
 
+.monitor-gauges .monitor-gauge-label,
+.monitor-gauges .monitor-info-label,
+.monitor-gauges .monitor-gauge-detail {
+  font-size: 12px;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text-muted);
+}
+
 .monitor-gauge-card {
   background: var(--bg-panel);
   border: 1px solid var(--bg-subtle);
@@ -3462,9 +3404,9 @@ body.dragging-files * {
 }
 
 .monitor-gauge-value {
-  font-size: 24px;
-  font-weight: 700;
-  font-family: var(--font-mono);
+  font-size: 25px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
 }
 
 .monitor-gauge-detail {
@@ -3506,21 +3448,135 @@ body.dragging-files * {
 }
 
 .monitor-chart-title {
-  font-size: 12px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 13px;
+  font-size: 13px;
   font-weight: 600;
-  color: var(--text-faint);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  margin-bottom: 10px;
+}
+
+.monitor-chart-title span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.monitor-chart-title .chart-cpu {
+  margin-inline-start: auto;
+}
+
+.monitor-chart-title span::before {
+  content: '';
+  width: 12px;
+  height: 3px;
+  border-radius: 4px;
+  background: var(--accent);
+}
+
+.monitor-chart-title .chart-memory::before {
+  background: var(--green);
+}
+
+.monitor-plot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  padding: 12px 9px 0 0;
+  gap: 10px 14px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.monitor-axis,
+.monitor-times {
+  display: flex;
+  justify-content: space-between;
+  line-height: 1;
+}
+
+.monitor-axis {
+  flex-direction: column;
+  text-align: end;
+  margin-block: -5px;
+}
+
+.monitor-times { grid-column: 2; }
+
+.monitor-series {
+  position: relative;
+  height: 106px;
+  outline-offset: 6px;
+  cursor: crosshair;
 }
 
 .monitor-chart-svg {
+  display: block;
   width: 100%;
-  height: 80px;
+  height: 100%;
+  overflow: hidden;
+}
+
+.monitor-marker {
+  position: absolute;
+  inset-block: 0;
+  pointer-events: none;
+  width: 1px;
+}
+
+.monitor-marker.selected { background: var(--text-faint); }
+
+.monitor-marker i {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  translate: -50% 50%;
+  border: 2px solid var(--bg-panel);
+  background: var(--accent);
+  border-radius: 100%;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.monitor-marker i + i {
+  background: var(--green);
+  box-shadow: 0 0 0 2px var(--green-soft);
+}
+
+.monitor-readout {
+  position: absolute;
+  top: 0;
+  left: 12px;
+  z-index: 1;
+  display: grid;
+  gap: 4px;
+  min-width: 145px;
+  background: var(--bg-panel);
+  color: var(--text-strong);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-lg);
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  font-size: 12px;
+}
+
+.monitor-readout.right { left: auto; right: 12px; }
+.monitor-readout strong { color: var(--text-muted); font-weight: 500; }
+.monitor-readout span { display: flex; gap: 8px; justify-content: space-between; }
+.monitor-readout span b { color: var(--accent); }
+.monitor-readout span + span b { color: var(--green); }
+
+.monitor-gauge-value span {
+  font-size: .65em;
+  opacity: .8;
+  padding-inline-start: 2px;
 }
 
 /* 进程列表 */
 .monitor-processes-card {
+  overflow-x: auto;
   background: var(--bg-panel);
   border: 1px solid var(--bg-subtle);
   border-radius: 8px;
@@ -3555,12 +3611,12 @@ body.dragging-files * {
 .monitor-proc-table td {
   padding: 5px 10px;
   color: var(--text-muted);
-  border-bottom: 1px solid var(--bg-subtle)11;
+  border-bottom: 1px solid var(--border);
 }
 
 .monitor-proc-table td.mono {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .monitor-proc-table td.cmd {
@@ -4022,7 +4078,7 @@ body.dragging-files * {
 
 .fw-quick-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
   gap: 8px;
 }
 
@@ -4061,6 +4117,7 @@ body.dragging-files * {
 }
 
 .fw-quick-dot {
+  flex-shrink: 0;
   width: 18px;
   height: 18px;
   border-radius: 50%;
@@ -4198,26 +4255,6 @@ body.dragging-files * {
   color: var(--text);
 }
 
-.sw-sources-card {
-  background: transparent;
-  border-radius: 8px;
-  padding: 16px;
-  margin-bottom: 16px;
-  border: 1px solid var(--border);
-}
-
-.sw-sources-header h3 {
-  margin: 0 0 12px 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.sw-sources-actions {
-  display: flex;
-  gap: 8px;
-}
-
 .sw-categories {
   display: flex;
   flex-direction: column;
@@ -4271,51 +4308,10 @@ body.dragging-files * {
   color: var(--text);
 }
 
-.sw-status-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--text-faint);
-}
-
-.sw-status-dot.running {
-  background: var(--green);
-  box-shadow: 0 0 6px rgba(63, 185, 80, 0.5);
-}
-
-.sw-status-dot.stopped {
-  background: var(--yellow);
-}
-
-.sw-card-info {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
 .sw-version {
   font-size: 12px;
   color: var(--accent);
   font-family: var(--font-mono);
-}
-
-.sw-state-label {
-  font-size: 11px;
-  font-weight: 500;
-}
-
-.sw-state-label.running {
-  color: var(--green);
-}
-
-.sw-state-label.stopped {
-  color: var(--yellow);
-}
-
-.sw-not-installed {
-  font-size: 12px;
-  color: var(--text-muted);
-  font-style: italic;
 }
 
 .sw-card-actions {
@@ -4865,8 +4861,16 @@ body.dragging-files * {
   border-color: var(--accent-strong);
 }
 
+.site-logs-range {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
 .site-logs-date-input {
-  width: 155px;
+  width: 210px;
+  min-width: 0;
   padding: 5px 8px;
   border-radius: 6px;
   border: 1px solid var(--border);
@@ -4881,9 +4885,7 @@ body.dragging-files * {
   border-color: var(--accent-strong);
 }
 
-/* 确保 datetime-local 在深色主题下可见日历图标 */
 .site-logs-date-input::-webkit-calendar-picker-indicator {
-  filter: invert(0.8);
   cursor: pointer;
 }
 
@@ -4894,12 +4896,14 @@ body.dragging-files * {
 
 .site-logs-search {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
 
 .site-logs-search-input {
-  flex: 1;
+  flex: 1 1 200px;
+  min-width: 0;
   padding: 6px 10px;
   border-radius: 6px;
   border: 1px solid var(--border);

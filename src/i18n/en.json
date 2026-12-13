@@ -9,6 +9,9 @@
     "pagingFile": "Paging file"
   },
   "common": {
+    "grid": "Grid view",
+    "list": "List view",
+    "lastRefresh": "Last refreshed",
     "save": "Save",
     "saving": "Saving...",
     "cancel": "Cancel",
@@ -117,6 +120,10 @@
     "editToConfigure": "Please edit the connection to configure authentication."
   },
   "sidebar": {
+    "saveError": "Could not save the connection. Check the settings and try again.",
+    "keyFile": "Key file",
+    "managedKey": "Managed key",
+    "managedPassword": "Managed key and password",
     "servers": "Servers",
     "newConnection": "New Connection",
     "editConnection": "Edit Connection",
@@ -273,7 +280,7 @@
     }
   },
   "tunnel": {
-    "title": "SSH Tunnels (Intranet Penetration) New~",
+    "title": "SSH Tunnels",
     "create": "Create Tunnel",
     "type": "Tunnel Type",
     "types": {
@@ -1158,6 +1165,9 @@
     "connectToInstall": "Connect to a server to install LNMP"
   },
   "software": {
+    "search": "Search software",
+    "allSoftware": "All",
+    "installedOnly": "Installed only",
     "title": "Software Repository",
     "webServer": "Web Server",
     "database": "Database",
@@ -1274,6 +1284,14 @@
     "clearDateRange": "Clear date range"
   },
   "home": {
+    "all": "All",
+    "copyAddress": "Copy address",
+    "copyFailed": "Couldn’t copy the address",
+    "search": "Search by name, username or address",
+    "pinned": "Pinned",
+    "pin": "Pin server",
+    "unpin": "Unpin server",
+    "reset": "Reset filters",
     "title": "Servers",
     "subtitle": "Choose a server to connect, or add a new one.",
     "emptyTitle": "No servers yet",

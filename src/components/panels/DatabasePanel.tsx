@@ -1,3 +1,4 @@
+import Icon from '../icons'
 import { useState, useEffect, useCallback } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -254,14 +255,18 @@ export default function DatabasePanel({ sessionId, onNavigateToSoftware }: Datab
   )
   
   // 计算分页
-  const totalPages = Math.ceil(filteredDatabases.length / pageSize)
+  const totalPages = Math.max(1, Math.ceil(filteredDatabases.length / pageSize))
   const startIndex = (currentPage - 1) * pageSize
   const paginatedDatabases = filteredDatabases.slice(startIndex, startIndex + pageSize)
   
   // 搜索条件变化时重置到第 1 页
   useEffect(() => {
     setCurrentPage(1)
-  }, [searchQuery])
+  }, [searchQuery, pageSize])
+
+  useEffect(() => {
+    setSelectedDbs(new Set())
+  }, [currentPage, pageSize, searchQuery])
   
   const handleCreateDatabase = async () => {
     if (!newDbName.trim() || !newDbUser.trim() || !newDbPass.trim()) {
@@ -751,20 +756,20 @@ export default function DatabasePanel({ sessionId, onNavigateToSoftware }: Datab
   return (
     <div className="panel-container">
       <div className="panel-header">
-        <h2>{t('database.title')}</h2>
+        <h2><Icon name="database" className="panel-symbol" size={37} />{t('database.title')}</h2>
         <div style={{ display: 'flex', gap: '8px' }}>
           <button 
             className="btn-secondary"
             onClick={fetchDatabases}
             disabled={loading}
           >
-            {loading ? t('common.loading') : t('common.refresh')}
+            <Icon name="refresh" size={15} className={loading ? 'spin' : ''} />{t('common.refresh')}
           </button>
           <button className="btn-secondary" onClick={() => setShowChangePwDialog(true)}>
             {t('database.changeRootPw')}
           </button>
           <button className="btn-primary" onClick={() => setShowCreateDialog(true)}>
-            {t('database.addDatabase')}
+            <Icon name="plus" />{t('database.addDatabase')}
           </button>
         </div>
       </div>
@@ -812,20 +817,13 @@ export default function DatabasePanel({ sessionId, onNavigateToSoftware }: Datab
       {/* 搜索和过滤器 */}
       <div className="toolbar">
         <input
-          type="text"
+          type="search"
           placeholder={t('database.searchPlaceholder')}
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          className="search-input"
+          className="search-input" aria-label={t('database.searchPlaceholder')}
         />
       </div>
-      
-      {/* ponytail：搜索结果提示 */}
-      {searchQuery && (
-        <div style={{ color: 'var(--red)', marginBottom: '12px', fontSize: '14px' }}>
-          {t('database.searchResultsHint')}
-        </div>
-      )}
       
       {/* 数据库表格 */}
       <div className="table-wrapper">
@@ -993,7 +991,7 @@ export default function DatabasePanel({ sessionId, onNavigateToSoftware }: Datab
             <option>{t('database.backupAll', { count: selectedDbs.size })}</option>
             <option>{t('database.deleteSelected', { count: selectedDbs.size })}</option>
           </select>
-          <button className="btn-secondary" onClick={handleBatchOperation}>
+          <button className="btn-secondary" onClick={handleBatchOperation} disabled={!selectedDbs.size}>
             {t('database.batchOperations')}
           </button>
         </div>

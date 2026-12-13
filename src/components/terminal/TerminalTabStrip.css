@@ -1,0 +1,495 @@
+:root {
+  --terminal-window-border: #30363d;
+  --terminal-window-shadow: 0 10px 36px rgba(0, 0, 0, 0.32);
+}
+
+[data-theme="light"] {
+  --terminal-window-border: #cfd8e3;
+  --terminal-window-shadow: 0 8px 28px rgba(15, 23, 42, 0.12);
+}
+
+.terminal-tab-strip {
+  --strip-bg: var(--bg-sidebar);
+  --strip-tab: var(--bg-panel);
+  --strip-ink: var(--text-heading);
+  --strip-muted: var(--text-muted);
+  --strip-hover: var(--bg-hover);
+  --strip-edge: var(--border);
+  --strip-active: var(--accent);
+  position: relative;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 2px;
+  min-height: 50px;
+  padding: 0 12px;
+  background: var(--strip-bg);
+  border-bottom: 1px solid var(--strip-edge);
+  direction: ltr;
+}
+
+.terminal-mode .terminal-tab-strip {
+  --strip-bg: var(--terminal-tabbar);
+  --strip-tab: #29364b;
+  --strip-ink: #f2f7ff;
+  --strip-muted: var(--terminal-muted);
+  --strip-hover: var(--terminal-tab-hover);
+  --strip-edge: var(--terminal-border);
+  --strip-active: #80c9ff;
+}
+
+.terminal-tab-region,
+.terminal-tab-list {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.terminal-tab-region { flex: 1; }
+.terminal-tab-list { overflow: hidden; padding-block: 5px; gap: 3px; }
+
+.terminal-tab-wrap {
+  position: relative;
+  width: 190px;
+  min-width: 0;
+  height: 34px;
+}
+
+.terminal-tab {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  padding: 0 29px 0 11px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  overflow: hidden;
+  border-radius: 9px;
+  color: var(--strip-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--fast), color var(--fast), box-shadow var(--fast);
+}
+
+.terminal-tab:hover {
+  background: var(--strip-hover);
+  color: var(--strip-ink);
+}
+
+.terminal-tab.active {
+  color: var(--strip-ink);
+  background: var(--strip-tab);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--strip-muted) 13%, transparent), var(--shadow-xs);
+  font-weight: 600;
+}
+
+.terminal-tab:focus-visible {
+  outline-offset: -2px;
+}
+
+.terminal-tab-status {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 999px;
+  background: var(--terminal-disconnected);
+}
+
+.terminal-tab-status.connected {
+  background: var(--terminal-connected);
+}
+
+.terminal-tab-status.connecting {
+  background: var(--terminal-connecting);
+  animation: terminal-pulse 1.4s ease-in-out infinite;
+}
+
+.terminal-tab-status.reconnecting {
+  width: 9px;
+  height: 9px;
+  flex-basis: 9px;
+  border: 1.5px solid rgba(210, 153, 34, 0.32);
+  border-top-color: var(--terminal-connecting);
+  background: transparent;
+  animation: terminal-spin 900ms linear infinite;
+}
+
+.terminal-tab-status.disconnected,
+.terminal-tab-status.authentication-failed {
+  border: 1.5px solid var(--terminal-disconnected);
+  background: transparent;
+}
+
+.terminal-tab-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+
+.terminal-tab.active .terminal-tab-icon {
+  color: var(--strip-active);
+}
+
+.terminal-tab-wrap:has(.terminal-tab-open) .terminal-tab {
+  padding-right: 50px;
+}
+
+.terminal-tab:has(.terminal-tab-rename) {
+  padding-right: 6px;
+}
+
+.terminal-tab-rename {
+  width: 100%;
+  min-width: 0;
+  border-radius: 4px;
+  border: 1px solid var(--terminal-brand-blue);
+  background: var(--strip-tab);
+  color: var(--strip-ink);
+  padding: 3px 5px;
+  font: inherit;
+  outline: none;
+}
+
+.terminal-tab-number {
+  flex: none;
+  min-width: 16px;
+  text-align: center;
+  padding: 2px 3px;
+  font: 600 11px/1.15 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+  border-radius: 4px;
+  background: rgb(128 142 161 / 15%);
+}
+
+.terminal-tab.active .terminal-tab-number {
+  background: rgb(43 140 210 / 22%);
+}
+
+.terminal-tab-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.terminal-tab-unread {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--terminal-notification);
+}
+
+.terminal-tab-close,
+.terminal-tab-open {
+  position: absolute;
+  right: 5px;
+  top: 7px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--strip-muted);
+  line-height: 1;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.terminal-tab-open {
+  right: 26px;
+}
+
+.terminal-tab-open:hover {
+  color: var(--terminal-brand-cyan);
+  background: rgb(22 184 196 / 12%);
+}
+
+.terminal-tab-wrap:not(.active):not(:hover):not(:focus-within) .terminal-tab-close {
+  visibility: hidden;
+}
+
+.terminal-tab-close:hover {
+  opacity: 1;
+  background: rgba(248, 81, 73, 0.15);
+  color: #ff7b72;
+}
+
+.terminal-strip-button {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  margin: 0 1px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--strip-muted);
+  font: 500 16px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.terminal-tab-mobile-nav {
+  display: none;
+  width: 28px;
+  height: 32px;
+  flex: 0 0 28px;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--strip-muted);
+  font: 400 22px/1 "Segoe UI", sans-serif;
+  cursor: pointer;
+}
+
+.terminal-tab-mobile-nav:hover:not(:disabled) {
+  background: var(--strip-hover);
+  color: var(--strip-ink);
+}
+
+.terminal-tab-mobile-nav:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.terminal-strip-button:hover:not(:disabled),
+.terminal-strip-button.active {
+  background: var(--strip-hover);
+  color: var(--strip-ink);
+}
+
+.terminal-strip-button:disabled {
+  opacity: 0.34;
+  cursor: not-allowed;
+}
+
+.terminal-strip-button.servers {
+  margin-right: 8px;
+  position: relative;
+}
+
+.terminal-strip-button.servers::after {
+  content: "";
+  position: absolute;
+  right: -5px;
+  height: 16px;
+  width: 1px;
+  background: var(--strip-edge);
+}
+
+.terminal-strip-button.servers.active {
+  color: var(--strip-active);
+}
+
+.terminal-strip-button.add {
+  font-size: 21px;
+  font-weight: 300;
+}
+
+.terminal-strip-button.command {
+  width: 38px;
+  flex-basis: 38px;
+  letter-spacing: 1px;
+  font-size: 11px;
+}
+
+.terminal-session-menu-wrap {
+  position: relative;
+  height: 33px;
+}
+
+.terminal-tab-strip.overflowing .terminal-tab-mobile-nav {
+  display: grid;
+}
+
+.terminal-strip-button.switcher {
+  width: auto;
+  padding: 0 7px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--strip-edge);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.terminal-session-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  transform-origin: top right;
+  animation: ui-pop-in var(--fast) var(--ease-out);
+  display: flex;
+  flex-direction: column;
+  width: min(340px, calc(100vw - 80px));
+  max-height: min(500px, calc(100vh - 110px));
+  padding: 6px;
+  border: 1px solid var(--terminal-border);
+  border-radius: 9px;
+  background: #1c2026;
+  color: var(--terminal-text);
+  box-shadow: var(--terminal-window-shadow);
+}
+
+.terminal-workspace:not(.terminal-mode) .terminal-session-menu,
+.terminal-workspace:not(.terminal-mode) .terminal-tab-strip .terminal-context-menu {
+  --terminal-border: var(--border);
+  --terminal-text: var(--text-strong);
+  --terminal-muted: var(--text-muted);
+  --terminal-tab-hover: var(--bg-hover);
+  background: var(--bg-panel, var(--bg));
+  border-color: var(--border);
+}
+
+.terminal-session-filter {
+  margin: 3px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--terminal-border);
+  border-radius: 6px;
+}
+
+.terminal-session-filter:focus-within {
+  border-color: var(--terminal-brand-blue);
+}
+
+.terminal-session-filter input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 0;
+  color: var(--terminal-text);
+  background: transparent;
+  border: none;
+  outline: none;
+  font-size: 13px;
+}
+
+.terminal-session-filter kbd {
+  color: var(--terminal-muted);
+  font-size: 11px;
+}
+
+.terminal-session-results {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.terminal-session-menu-title {
+  padding: 10px 10px 4px;
+  color: var(--terminal-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.terminal-session-menu button {
+  width: 100%;
+  min-height: 40px;
+  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.terminal-session-menu button:hover {
+  background: var(--terminal-tab-hover);
+}
+
+.terminal-session-menu .highlighted {
+  background: rgb(58 130 244 / 18%);
+}
+
+.terminal-session-menu button[aria-current="true"] > svg {
+  color: var(--terminal-brand-cyan);
+}
+
+.terminal-session-label {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.terminal-session-menu strong,
+.terminal-session-menu small,
+.terminal-tab-strip .terminal-context-menu button {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.terminal-session-menu strong {
+  color: var(--terminal-text);
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.terminal-session-menu small {
+  color: var(--terminal-muted);
+  font: 11px/1.3 "Cascadia Mono", Consolas, monospace;
+}
+
+.terminal-session-menu .terminal-session-new {
+  margin-top: 4px;
+  border-top: 1px solid var(--terminal-border);
+  color: var(--terminal-brand-cyan);
+}
+
+.terminal-session-menu-empty {
+  padding: 18px 9px;
+  color: var(--terminal-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+@media (max-width: 900px) {
+  .terminal-tab-wrap {
+    flex-basis: 160px;
+    width: 160px;
+  }
+
+  .terminal-tab:not(.active) .terminal-tab-icon {
+    display: none;
+  }
+
+  .terminal-strip-button.command {
+    width: 32px;
+    flex-basis: 32px;
+  }
+}
+
+@media (max-width: 600px) {
+  .terminal-tab-list {
+    flex: 1;
+  }
+
+  .terminal-tab-strip .terminal-strip-button {
+    flex-basis: 26px;
+    width: 26px;
+  }
+
+  .terminal-tab-strip .terminal-strip-button.switcher { width: auto; }
+  .terminal-strip-button.switcher svg:first-child { display: none; }
+  .terminal-tab-strip { padding-inline: 5px; gap: 0; }
+
+}

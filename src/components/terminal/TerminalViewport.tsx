@@ -13,6 +13,7 @@ import TerminalCommandPalette from './TerminalCommandPalette'
 import TerminalSnippets from './TerminalSnippets'
 import TerminalContextMenu, { type TerminalContextMenuItem } from './TerminalContextMenu'
 import TerminalConnectionOverlay from './TerminalConnectionOverlay'
+import Icon from '../icons'
 import { getPasteGuard, type TerminalAction } from './terminalActions'
 import { isTerminalSnippetCommand } from './terminalSnippetStore'
 import { subscribeTerminalOutput } from './terminalOutputBroker'
@@ -107,6 +108,7 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
   const connectionKindRef = useRef(connectionState.kind)
   const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const fitFrameRef = useRef<number | null>(null)
+  const syncOnFitRef = useRef(false)
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const restoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const hasConnectedRef = useRef(false)
@@ -122,6 +124,7 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
   const [contextMenu, setContextMenu] = useState<ContextMenuPosition | null>(null)
   const [pendingPaste, setPendingPaste] = useState<PendingPaste | null>(null)
   const [detailsOpen, setDetailsOpen] = useState(false)
+  const [fontSize, setFontSize] = useState(DEFAULT_FONT_SIZE)
   const [selectionAvailable, setSelectionAvailable] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [restored, setRestored] = useState(false)
@@ -182,13 +185,17 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
   }, [])
 
   const fitTerminal = useCallback((forceSync = false) => {
-    if (fitFrameRef.current !== null) cancelAnimationFrame(fitFrameRef.current)
+    if (!activeRef.current) return
+    syncOnFitRef.current ||= forceSync
+    if (fitFrameRef.current !== null) return
     fitFrameRef.current = requestAnimationFrame(() => {
       fitFrameRef.current = null
+      const sync = syncOnFitRef.current
+      syncOnFitRef.current = false
       const host = hostRef.current
       if (!activeRef.current || !host || host.clientWidth < 2 || host.clientHeight < 2) return
       fitRef.current?.fit()
-      if (forceSync) syncPtySize(true)
+      if (sync) syncPtySize(true)
     })
   }, [syncPtySize])
 
@@ -309,6 +316,7 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
     if (!term) return
     const current = Number(term.options.fontSize || DEFAULT_FONT_SIZE)
     term.options.fontSize = mode === 'reset' ? DEFAULT_FONT_SIZE : Math.min(24, Math.max(10, current + (mode === 'increase' ? 1 : -1)))
+    setFontSize(term.options.fontSize)
     fitTerminal(true)
   }, [fitTerminal])
 
@@ -563,6 +571,7 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
     if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
     if (restoreTimerRef.current) clearTimeout(restoreTimerRef.current)
     if (fitFrameRef.current !== null) cancelAnimationFrame(fitFrameRef.current)
+    fitFrameRef.current = null
   }, [])
 
   const runSearch = useCallback((direction: 'next' | 'previous') => {
@@ -753,6 +762,28 @@ export default forwardRef<TerminalHandle, TerminalViewportProps>(function Termin
             </div>
           </div>
         )}
+      </div>
+      <div className="terminal-statusbar" dir="ltr" inert={!!pendingPaste || detailsOpen || snippetsOpen || paletteOpen}>
+        <button className="terminal-status-link" title={t('terminal.actions.connectionDetails') + ' · ' + endpoint}
+          aria-label={t('terminal.actions.connectionDetails')} onClick={() => { closeTransientUi(); setDetailsOpen(true) }}>
+          <span className={'terminal-tab-status ' + connectionState.kind} />
+          <span>{t('terminal.status.' + (connectionState.kind === 'authentication-failed' ? 'authenticationFailed' : connectionState.kind))}</span>
+          <bdi>{target}</bdi>
+        </button>
+        {dimensions && <span className="terminal-size" title={t('terminal.details.terminalSize')}>{dimensions.cols} × {dimensions.rows}</span>}
+        <div className="terminal-font-tools">
+          <button aria-label={t('terminal.actions.fontDecrease')} title={t('terminal.actions.fontDecrease') + ' · Ctrl −'}
+            disabled={fontSize <= 10} onClick={() => { changeFontSize('decrease'); focusTerminal() }}>−</button>
+          <button aria-label={t('terminal.actions.fontReset')} title={t('terminal.actions.fontReset') + ' · Ctrl 0'}
+            onClick={() => { changeFontSize('reset'); focusTerminal() }}>{fontSize}px</button>
+          <button aria-label={t('terminal.actions.fontIncrease')} title={t('terminal.actions.fontIncrease') + ' · Ctrl +'}
+            disabled={fontSize >= 24} onClick={() => { changeFontSize('increase'); focusTerminal() }}><Icon name="plus" size={14} /></button>
+        </div>
+        <button aria-label={t(isFullscreen ? 'terminal.actions.exitFullscreen' : 'terminal.actions.enterFullscreen')}
+          title={t(isFullscreen ? 'terminal.actions.exitFullscreen' : 'terminal.actions.enterFullscreen') + ' · Alt+Enter'}
+          onClick={() => { void toggleFullscreen(); focusTerminal() }}>
+          <Icon name={isFullscreen ? 'shrink' : 'expand'} />
+        </button>
       </div>
     </div>
   )

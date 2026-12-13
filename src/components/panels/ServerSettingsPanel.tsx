@@ -1,3 +1,4 @@
+import Icon from '../icons'
 import { useState, useEffect, useCallback } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { useTranslation } from 'react-i18next'
@@ -304,18 +305,19 @@ export default function ServerSettingsPanel({ sessionId, isWindows, appSettings,
 
   return (
     <div className="settings-panel">
-      <h2 className="settings-panel-title">{t('settings.title')}</h2>
+      <h2 className="settings-panel-title"><Icon name="settings" className="panel-symbol" size={37} />{t('settings.title')}</h2>
 
       {/* 设置卡片的网格布局 */}
       <div className="settings-grid">
         {/* 应用设置 - 自动重连 */}
         {appSettings && (
-          <div className="settings-card">
-            <div className="settings-card-header">{t('settings.appSettings')}</div>
+          <div className="settings-card app-preferences">
+            <div className="settings-card-header"><Icon name="settings" />{t('settings.appSettings')}</div>
             <div className="settings-card-body">
               <div className="settings-row">
                 <span className="settings-label">{t('settings.autoReconnect')}</span>
                 <button
+                  role="switch" aria-label={t('settings.autoReconnect')} aria-checked={appSettings.auto_reconnect}
                   className={`firewall-toggle ${appSettings.auto_reconnect ? 'on' : 'off'}`}
                   onClick={onToggleAutoReconnect}
                 >
@@ -326,6 +328,7 @@ export default function ServerSettingsPanel({ sessionId, isWindows, appSettings,
               <div className="settings-row">
                 <span className="settings-label">{t('settings.closeTabOnDisconnect')}</span>
                 <button
+                  role="switch" aria-label={t('settings.closeTabOnDisconnect')} aria-checked={appSettings.close_tab_on_disconnect}
                   className={`firewall-toggle ${appSettings.close_tab_on_disconnect ? 'on' : 'off'}`}
                   onClick={() => onUpdateSettings?.({ close_tab_on_disconnect: !appSettings.close_tab_on_disconnect })}
                 >
@@ -339,12 +342,13 @@ export default function ServerSettingsPanel({ sessionId, isWindows, appSettings,
                   {(['dark', 'light'] as const).map(mode => (
                     <button
                       key={mode}
+                      aria-pressed={appSettings.theme === mode}
                       className={`svc-cfg-btn ${appSettings.theme === mode ? 'primary' : ''}`}
                       style={{ padding: '4px 14px', fontSize: 12 }}
                       onClick={() => onUpdateSettings?.({ theme: mode })}
                       disabled={!onUpdateSettings}
                     >
-                      {mode === 'dark' ? t('settings.dark') : t('settings.light')}
+                      <Icon name={mode === 'dark' ? 'moon' : 'sun'} size={14} />{mode === 'dark' ? t('settings.dark') : t('settings.light')}
                     </button>
                   ))}
                 </div>
@@ -411,8 +415,9 @@ export default function ServerSettingsPanel({ sessionId, isWindows, appSettings,
         {appSettings && (
           <div className="settings-card">
             <div className="settings-card-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span>{t('settings.fileCache')} <span style={{ color: 'var(--text-muted)', fontWeight: 400, fontSize: 12 }}>({cacheCount} {t('settings.directories')})</span></span>
+              <Icon name="hardDrive" /><span className="ui-spacer">{t('settings.fileCache')} <span style={{ color: 'var(--text-muted)', fontWeight: 400, fontSize: 12 }}>({cacheCount} {t('settings.directories')})</span></span>
               <button
+                role="switch" aria-label={t('settings.fileCache')} aria-checked={appSettings.cache_enabled}
                 className={`firewall-toggle ${appSettings.cache_enabled ? 'on' : 'off'}`}
                 onClick={() => onUpdateSettings?.({ cache_enabled: !appSettings.cache_enabled })}
                 disabled={!onUpdateSettings}
@@ -469,7 +474,7 @@ export default function ServerSettingsPanel({ sessionId, isWindows, appSettings,
 
         {/* 数据目录 */}
         <div className="settings-card">
-          <div className="settings-card-header">{t('settings.dataDirectory')}</div>
+          <div className="settings-card-header"><Icon name="folder" />{t('settings.dataDirectory')}</div>
           <div className="settings-card-body">
             <div className="settings-row">
               <span className="settings-label">{t('settings.dataDirPath')}</span>
@@ -496,7 +501,7 @@ export default function ServerSettingsPanel({ sessionId, isWindows, appSettings,
         {/* 系统信息 */}
         {!isWindows && <>
         <div className="settings-card">
-          <div className="settings-card-header">{t('settings.systemInfo')}</div>
+          <div className="settings-card-header"><Icon name="server" />{t('settings.systemInfo')}</div>
           <div className="settings-card-body">
             <div className="settings-row">
               <span className="settings-label">{t('settings.lastBoot')}</span>
@@ -511,7 +516,7 @@ export default function ServerSettingsPanel({ sessionId, isWindows, appSettings,
 
         {/* 服务器重启 */}
         <div className="settings-card">
-          <div className="settings-card-header">{t('settings.serverReboot')}</div>
+          <div className="settings-card-header"><Icon name="power" />{t('settings.serverReboot')}</div>
           <div className="settings-card-body">
             <div className="settings-btn-row">
               <button
@@ -536,8 +541,8 @@ export default function ServerSettingsPanel({ sessionId, isWindows, appSettings,
         </div>
 
         {/* SSH 身份验证 */}
-        <div className="settings-card" style={{ gridColumn: 'span 2' }}>
-          <div className="settings-card-header">{t('settings.sshAuth')}</div>
+        <div className="settings-card" style={{ gridColumn: '1 / -1' }}>
+          <div className="settings-card-header"><Icon name="key" />{t('settings.sshAuth')}</div>
           <div className="settings-card-body">
             {/* 身份验证模式切换 */}
             <div className="settings-auth-toggles">

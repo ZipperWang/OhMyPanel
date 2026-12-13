@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next'
 import TerminalTab from './TerminalTab'
 import TerminalContextMenu from './TerminalContextMenu'
 import Icon from '../icons'
+import { matchesConnection } from '../navigation'
+import './TerminalTabStrip.css'
 import { terminalCssVariables } from './terminalTheme'
 import type { TerminalSavedConnection, TerminalSessionTabModel } from './types'
 
@@ -12,6 +14,8 @@ interface TerminalTabStripProps {
   activeId: string | null
   commandAvailable: boolean
   onActivate: (id: string) => void
+  onHome: () => void
+  onSearch: () => void
   onTerminal: (id: string) => void
   onFocusTerminal: () => void
   onDuplicate: (id: string) => void
@@ -25,7 +29,7 @@ interface TerminalTabStripProps {
   onReorder: (fromId: string, toId: string) => void
 }
 
-export default function TerminalTabStrip({ sessions, connections, activeId, commandAvailable, onActivate, onTerminal, onFocusTerminal, onDuplicate, onReconnect, onRename, onClose, onNewSession, onConnect, onOpenCommandPalette, onOpenSnippets, onReorder }: TerminalTabStripProps) {
+export default function TerminalTabStrip({ sessions, connections, activeId, commandAvailable, onActivate, onHome, onSearch, onTerminal, onFocusTerminal, onDuplicate, onReconnect, onRename, onClose, onNewSession, onConnect, onOpenCommandPalette, onOpenSnippets, onReorder }: TerminalTabStripProps) {
   const { t } = useTranslation()
   const [menuOpen, setMenuOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -45,15 +49,13 @@ export default function TerminalTabStrip({ sessions, connections, activeId, comm
   const target = context && sessions.find(session => session.id === context.id)
   const ids = sessions.map(session => session.id).join(',')
   const filter = query.trim().toLocaleLowerCase()
-  const matches = (item: TerminalSessionTabModel | TerminalSavedConnection) =>
-    !filter || (item.name + ' ' + item.username + '@' + item.host + ':' + item.port).toLocaleLowerCase().includes(filter)
-  const openTabs = menuOpen ? sessions.filter(matches) : []
-  const saved = menuOpen ? connections.filter(matches) : []
+  const openTabs = menuOpen ? sessions.filter(item => matchesConnection(item, filter)) : []
+  const saved = menuOpen ? connections.filter(item => matchesConnection(item, filter)) : []
   const resultCount = openTabs.length + saved.length
 
   const activateRelative = (offset: number) => {
-    if (sessions.length < 2) return
-    const index = Math.max(activeIndex, 0)
+    if (sessions.length < 2 && activeId) return
+    const index = !activeId && offset < 0 ? 0 : activeIndex
     onActivate(sessions[(index + offset + sessions.length) % sessions.length].id)
   }
 
@@ -154,6 +156,10 @@ export default function TerminalTabStrip({ sessions, connections, activeId, comm
 
   return (
     <div className={'terminal-tab-strip' + (overflow ? ' overflowing' : '')} style={terminalCssVariables} ref={stripRef}>
+      <button className={'terminal-strip-button servers' + (!activeId ? ' active' : '')} onClick={onHome}
+        aria-pressed={!activeId} title={t('terminal.tabs.savedServers')} aria-label={t('terminal.tabs.savedServers')}>
+        <Icon name="server" size={17} />
+      </button>
       <div className="terminal-tab-region" ref={listRef}>
         <button className="terminal-tab-mobile-nav previous" onClick={() => activateRelative(-1)} disabled={sessions.length < 2} title={t('terminal.actions.previousSession') + ' · Ctrl+Shift+Tab'} aria-label={t('terminal.actions.previousSession')}><Icon name="chevronLeft" /></button>
         <div className="terminal-tab-list" role="tablist" aria-label={t('terminal.tabs.openSessions')}
@@ -203,14 +209,17 @@ export default function TerminalTabStrip({ sessions, connections, activeId, comm
           ))}
         </div>
         <button className="terminal-tab-mobile-nav next" onClick={() => activateRelative(1)} disabled={sessions.length < 2} title={t('terminal.actions.nextSession') + ' · Ctrl+Tab'} aria-label={t('terminal.actions.nextSession')}><Icon name="chevronRight" /></button>
-        <button className="terminal-strip-button add" onClick={() => activeId && onDuplicate(activeId)} title={t('terminal.tabs.newTerminal') + ' · Ctrl+Shift+T'} aria-label={t('terminal.tabs.newTerminal')}><Icon name="plus" /></button>
+        {activeId && <button className="terminal-strip-button add" onClick={() => onDuplicate(activeId)} title={t('terminal.tabs.newTerminal') + ' · Ctrl+Shift+T'} aria-label={t('terminal.tabs.newTerminal')}><Icon name="plus" /></button>}
       </div>
-      <button type="button" className="terminal-strip-button snippets" onClick={onOpenSnippets} disabled={!commandAvailable} title={t('terminal.snippets.title')} aria-label={t('terminal.snippets.title')}><Icon name="fileText" /></button>
-      <button className="terminal-strip-button command" onClick={onOpenCommandPalette} disabled={!commandAvailable} title={t('terminal.tabs.terminalMenu') + ' · Ctrl+Shift+P'} aria-label={t('terminal.tabs.terminalMenu')}><Icon name="more" /></button>
+      {commandAvailable && <>
+        <button className="terminal-strip-button" onClick={onSearch} title={t('terminal.actions.searchOutput') + ' · Ctrl+Shift+F'} aria-label={t('terminal.actions.searchOutput')}><Icon name="search" /></button>
+        <button className="terminal-strip-button snippets" onClick={onOpenSnippets} title={t('terminal.snippets.title')} aria-label={t('terminal.snippets.title')}><Icon name="fileText" /></button>
+        <button className="terminal-strip-button command" onClick={onOpenCommandPalette} title={t('terminal.palette.title') + ' · Ctrl+Shift+P'} aria-label={t('terminal.palette.title')}><Icon name="more" /></button>
+      </>}
       <div className="terminal-session-menu-wrap" ref={menuRef}>
         <button className={'terminal-strip-button switcher' + (menuOpen ? ' active' : '')} onClick={toggleMenu}
           title={t('terminal.tabs.sessionMenu') + ' · Ctrl+Shift+K'} aria-label={t('terminal.tabs.sessionMenu')} aria-expanded={menuOpen}>
-          <span>{sessions.length}</span><Icon name="chevronDown" size={14} />
+          <Icon name="layers" size={15} /><span>{sessions.length}</span><Icon name="chevronDown" size={13} />
         </button>
         {menuOpen && (
           <div className="terminal-session-menu" onKeyDown={event => {

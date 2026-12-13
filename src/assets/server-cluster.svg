@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 200" fill="none">
+  <style>
+    .packet{stroke-dasharray:32 440;animation:travel 4.2s linear infinite}
+    .stack{animation:float 5.4s ease-in-out infinite}
+    .light{animation:blink 3.6s ease-in-out infinite}
+    @keyframes travel{from{stroke-dashoffset:50}to{stroke-dashoffset:-422}}
+    @keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
+    @keyframes blink{0%,100%{opacity:.5}50%{opacity:1}}
+    @media(prefers-reduced-motion:reduce){.packet,.stack,.light{animation:none}}
+  </style>
+  <defs>
+    <pattern id="grid" width="98" height="44" patternUnits="userSpaceOnUse">
+      <path d="M0 0 98 44M0 44 98 0" stroke="#b8ddff" stroke-opacity=".14" stroke-width=".85"/>
+      <circle cx="49" cy="22" r="1.2" fill="#bde3ff" fill-opacity=".35"/>
+    </pattern>
+    <linearGradient id="left" x1="0" y1=".2" x2="1" y2=".6">
+      <stop stop-color="#82d1ff"/><stop offset=".24" stop-color="#518eff"/><stop offset=".94" stop-color="#3c59f6"/><stop offset="1" stop-color="#657aff"/>
+    </linearGradient>
+    <linearGradient id="right" x1="0" y1=".45" x2="1" y2=".25">
+      <stop stop-color="#3924b8"/><stop offset=".82" stop-color="#5945df"/><stop offset="1" stop-color="#8e77ff"/>
+    </linearGradient>
+    <linearGradient id="lid" x1=".05" y1=".25" x2=".85" y2=".85">
+      <stop stop-color="#b9faff"/><stop offset=".5" stop-color="#84c7ff"/><stop offset="1" stop-color="#ad99ff"/>
+    </linearGradient>
+    <linearGradient id="panel" x1=".12" y1="0" x2="1" y2=".86">
+      <stop stop-color="#7bceff"/><stop offset=".7" stop-color="#5767fb"/><stop offset="1" stop-color="#8763fc"/>
+    </linearGradient>
+    <radialGradient id="haze">
+      <stop stop-color="#51dcff" stop-opacity=".8"/><stop offset="1" stop-color="#5a97ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="laser"><stop stop-color="white" stop-opacity="0"/><stop offset="1" stop-color="#aeffff"/></linearGradient>
+    <linearGradient id="fade"><stop stop-color="white" stop-opacity="0"/><stop offset=".4" stop-color="white"/></linearGradient>
+    <mask id="edge"><rect width="600" height="200" fill="url(#fade)"/></mask>
+    <path id="diamond" d="M-79-4-10-34Q0-38 10-34L79-4Q88 0 79 4L10 34Q0 38-10 34L-79 4Q-88 0-79-4Z"/>
+    <g id="unit">
+      <path d="M-83.5 0v17q0 3.5 5 6L-10 53q5 2 10 2V35Z" fill="url(#left)"/>
+      <path d="M83.5 0v17q0 3.5-5 6L10 53q-5 2-10 2V35Z" fill="url(#right)"/>
+      <use href="#diamond" fill="url(#lid)" stroke="#d2f4ff" stroke-width="1.2"/>
+      <path d="M-81 4-10 35Q0 39 10 35L81 4" stroke="#c0f7ff" stroke-width="1" stroke-opacity=".68"/>
+      <g transform="matrix(1 .437 0 1 -72 15)">
+        <rect y="-1" width="36" height="5" rx="2.5" fill="#1a37b4" fill-opacity=".68"/>
+        <rect x="1" width="23" height="3" rx="1.5" fill="#a0ffff"/>
+        <circle cx="49" cy="2" r="2" fill="#acfcff"/><circle class="light" cx="57" cy="2" r="2" fill="white"/>
+      </g>
+      <path d="M20 38v5m6-8v5m6-8v5m6-7v5m6-8v5m6-7v5m6-8v5m6-7v5m6-8v5" stroke="#231b96" stroke-width="2.8" stroke-linecap="round" opacity=".74"/>
+    </g>
+    <g id="node">
+      <path d="m-24 0 24 11L24 0v24L0 35l-24-11Z" fill="url(#left)"/>
+      <path d="M0 11 24 0v24L0 35Z" fill="url(#right)"/>
+      <path d="M-24 0 0-11 24 0 0 11Z" fill="url(#lid)" stroke="#b7e9ff" stroke-width=".9"/>
+      <path d="M-20 18 0 27 20 18" stroke="#9dfaff" stroke-width="1.6"/>
+    </g>
+    <path id="in" d="m44 160 122-54 68 30 44-20"/>
+    <path id="out" d="m397 110 63 28 45-20 90 40"/>
+    <path id="in2" d="m96 0 160 71 69-31"/>
+    <path id="out2" d="m369 74 79-35 56 25 134-60"/>
+  </defs>
+  <g mask="url(#edge)">
+    <rect width="600" height="200" fill="url(#grid)"/>
+    <ellipse cx="348" cy="129" rx="221" ry="114" fill="url(#haze)" opacity=".75"/>
+    <g stroke="#afdcff" stroke-width="1.4" opacity=".74">
+      <use href="#in"/><use href="#out"/><use href="#in2"/><use href="#out2"/>
+      <path d="m117 219 180-80m72 2 150 67M161 0l38 17-110 49m356 24 64-28 103 46" opacity=".68"/>
+    </g>
+    <g stroke="url(#laser)" stroke-width="2.5">
+      <use href="#in" class="packet"/><use href="#out" class="packet" style="animation-delay:-2.2s"/>
+      <use href="#in2" class="packet" style="animation-delay:-1s"/><use href="#out2" class="packet" style="animation-delay:-3s"/>
+    </g>
+    <g fill="#c3ffff">
+      <circle cx="234" cy="136" r="3"/><circle cx="256" cy="71" r="3"/><circle cx="460" cy="138" r="3"/>
+      <circle cx="504" cy="64" r="3"/><circle cx="448" cy="39" r="3"/><circle cx="568" cy="146" r="2.4"/>
+    </g>
+    <use href="#node" transform="translate(166 80) scale(.85)"/>
+    <use href="#node" transform="translate(505 99) scale(.72)"/>
+    <use href="#node" transform="translate(258 22) scale(.42)"/>
+    <use href="#node" transform="translate(565 42) scale(.4)"/>
+    <g transform="translate(349 58)">
+      <use href="#diamond" transform="translate(0 81) scale(1.4)" fill="#1b1399" fill-opacity=".29" stroke="#72dfff"/>
+      <use href="#diamond" transform="translate(0 77) scale(1.21)" fill="#2245ce" stroke="#abffff" stroke-width="1.2"/>
+      <use href="#diamond" transform="translate(0 75) scale(1.08)" fill="#231f9b" stroke="#54dfff" stroke-width="2"/>
+      <g class="stack">
+        <use href="#unit" y="54"/>
+        <use href="#unit" y="27"/>
+        <use href="#unit"/>
+        <use href="#diamond" transform="scale(.84)" fill="url(#panel)" stroke="#e6f8ff" stroke-opacity=".6"/>
+        <g transform="matrix(1 .44 -1 .44 0 0)" stroke="white" stroke-linecap="round" stroke-linejoin="round" stroke-width="6">
+          <path d="m-16-13 13 13-13 13m18-1h14"/>
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>

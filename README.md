@@ -27,7 +27,7 @@ OhMyPanel is an open-source desktop client for Linux and Windows OpenSSH servers
 
 1. Choose the installer for your desktop from the [latest release](https://github.com/ZipperWang/OhMyPanel/releases/latest).
 2. Add a connection with the host, port, username and authentication method. Verify the SSH host fingerprint through an independent channel on first use. After a successful password login on Linux, the client attempts to provision an app-managed SSH key for that account.
-3. Open Terminal or Files in the sidebar. Each session keeps its own panel, terminal output and upload queue.
+3. Choose Terminal or Files on a server card to open that workspace directly, or click Connect to return to the last panel you used. Each session keeps its own panel, terminal output and upload queue.
 
 | Desktop platform | Installers |
 |---|---|
@@ -41,6 +41,11 @@ The `SHA256SUMS` file lists the SHA-256 checksums for each release. The updater 
 
 | Action | Control |
 |---|---|
+| Return to saved servers | Click the server icon at the left of the tab bar. Open sessions stay in the background |
+| Find a server | Star a server to pin it, or select Connected. Press `Ctrl+F` to search by name, username or address, then use the up and down arrows and Enter |
+| Search terminal output | Click the magnifying glass in the tab bar or press `Ctrl+Shift+F` |
+| Browse remote files | Click a folder in the path to return to it. Press `Ctrl+L` to edit the path or `Ctrl+F` to filter the current folder. In list view, click the name, size or modified time column to sort |
+| Inspect past samples | In Monitor, hover over the chart or focus it and use the arrow keys to inspect time and usage |
 | Open another terminal on the same server | Click `＋` or press `Ctrl+Shift+T` |
 | Switch sessions | `Ctrl+Tab`, `Ctrl+Shift+Tab` or `Ctrl+PageUp / PageDown` |
 | Find sessions by name, username or host | `Ctrl+Shift+K`, then arrow keys and Enter |

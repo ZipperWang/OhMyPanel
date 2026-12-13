@@ -9,6 +9,9 @@
     "pagingFile": "ページングファイル"
   },
   "common": {
+    "grid": "グリッド表示",
+    "list": "リスト表示",
+    "lastRefresh": "最終更新",
     "save": "保存",
     "saving": "保存中...",
     "cancel": "キャンセル",
@@ -117,6 +120,10 @@
     "editToConfigure": "接続を編集して認証情報を設定してください。"
   },
   "sidebar": {
+    "saveError": "接続を保存できませんでした。設定を確認して再度お試しください。",
+    "keyFile": "鍵ファイル",
+    "managedKey": "管理された鍵",
+    "managedPassword": "管理された鍵とパスワード",
     "servers": "サーバー",
     "newConnection": "新規接続",
     "editConnection": "接続を編集",
@@ -273,7 +280,7 @@
     }
   },
   "tunnel": {
-    "title": "SSH トンネル (イントラネット越え) New~",
+    "title": "SSH トンネル",
     "create": "トンネルを作成",
     "type": "トンネルタイプ",
     "types": {
@@ -1158,6 +1165,9 @@
     "connectToInstall": "サーバーに接続して LNMP をインストール"
   },
   "software": {
+    "search": "ソフトウェアを検索",
+    "allSoftware": "すべて",
+    "installedOnly": "インストール済みのみ",
     "title": "ソフトウェアリポジトリ",
     "webServer": "Web サーバー",
     "database": "データベース",
@@ -1274,6 +1284,14 @@
     "clearDateRange": "日付範囲をクリア"
   },
   "home": {
+    "all": "すべて",
+    "copyAddress": "アドレスをコピー",
+    "copyFailed": "アドレスをコピーできませんでした",
+    "search": "名前、ユーザー名、アドレスで検索",
+    "pinned": "ピン留め",
+    "pin": "サーバーをピン留め",
+    "unpin": "ピン留めを解除",
+    "reset": "絞り込みをリセット",
     "title": "サーバー",
     "subtitle": "接続するサーバーを選択するか、新しいサーバーを追加してください。",
     "emptyTitle": "サーバーがまだありません",

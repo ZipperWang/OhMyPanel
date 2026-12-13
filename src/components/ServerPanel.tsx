@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useEffect, useRef, useCallback, type Ref } from 'react'
+import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef, useCallback, type Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 import Terminal from './Terminal'
 import type { UpdateStatus } from './panels/UpdatePanel'
@@ -7,7 +7,7 @@ import type { TerminalHandle } from './Terminal'
 import { parseConnectionHost } from './terminal/terminalActions'
 import type { TerminalConnectionState, TerminalDimensions } from './terminal/types'
 import FileBrowser, { type FileBrowserHandle } from './FileBrowser'
-import { isPanelSection, supportsSection, type PanelSection, type RemoteShell } from './navigation'
+import { NAV_GROUPS, isPanelSection, supportsSection, type PanelSection, type RemoteShell } from './navigation'
 
 const Dashboard = lazy(() => import('./panels/Dashboard'))
 const NginxPanel = lazy(() => import('./panels/NginxPanel'))
@@ -28,6 +28,9 @@ const DockerPanel = lazy(() => import('./panels/DockerPanel'))
 const TunnelPanel = lazy(() => import('./panels/TunnelPanel'))
 
 export type { PanelSection }
+
+const pageOrder = NAV_GROUPS.flatMap(group => group.items.map(item => item.key))
+const retained: PanelSection[] = ['dashboard', 'monitor', 'files', 'sites', 'software', 'update']
 
 interface AppSettings {
   auto_reconnect: boolean
@@ -74,7 +77,7 @@ interface ServerPanelProps {
 
 export default function ServerPanel({ sessionId, shell = 'posix', connHost, connUsername, section, onNavigate, termRef, onPendingChange, updateStatus, onUpdate, appSettings, onToggleAutoReconnect, onUpdateSettings, isSessionActive = true, connectionState, onReconnect, onCancelReconnect, onCloseSession, onNewSession, onDuplicateSession, onCloseOtherSessions, onNextSession, onPreviousSession, onEditConnection, onTerminalDimensionsChange, onTerminalBackgroundOutput }: ServerPanelProps) {
   const { t } = useTranslation()
-  const loading = <div className="sp-loading">{t('common.loading')}</div>
+  const loading = <div className="workspace-loading" role="status">{t('common.loading')}</div>
   const terminalHandleRef = useRef<TerminalHandle | null>(null)
   const setTerminalHandle = useCallback((handle: TerminalHandle | null) => {
     terminalHandleRef.current = handle
@@ -89,13 +92,40 @@ export default function ServerPanel({ sessionId, shell = 'posix', connHost, conn
   const [jumpToPath, setJumpToPath] = useState<string | null>(null)
   const cdHereRef = useRef<string | null>(null)
   const fileBrowserRef = useRef<FileBrowserHandle | null>(null)
+  const pageRef = useRef<HTMLDivElement>(null)
+  const [started, setStarted] = useState(Boolean(sessionId))
+  const positions = useRef(new Map<PanelSection, number>())
+  const previousSection = useRef(activeSection)
+
+  useEffect(() => {
+    if (sessionId) setStarted(true)
+  }, [sessionId])
+
+  useLayoutEffect(() => {
+    const page = pageRef.current
+    const previous = previousSection.current
+    previousSection.current = activeSection
+    if (!page || !isSessionActive) return
+    if (retained.includes(activeSection)) page.scrollTop = positions.current.get(activeSection) ?? 0
+    if (!page.animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const direction = pageOrder.indexOf(previous) > pageOrder.indexOf(activeSection) ? -1 : 1
+    const animation = page.animate([
+      { opacity: .28, transform: `translateY(${direction * 16}px) scale(.992)` },
+      { opacity: 1, transform: 'translateY(0) scale(1)' },
+    ], { duration: 245, easing: 'cubic-bezier(.16, 1, .3, 1)' })
+    return () => animation.cancel()
+  }, [activeSection, isSessionActive])
 
   // 懒挂载：首次访问某个面板后保持挂载，切换时保留状态
   useEffect(() => {
-    setMountedSections(previous => previous.has(activeSection) ? previous : new Set(previous).add(activeSection))
+    if (retained.includes(activeSection)) {
+      setMountedSections(previous => previous.has(activeSection) ? previous : new Set(previous).add(activeSection))
+    }
   }, [activeSection])
 
   const isMounted = (key: PanelSection) => supportsSection(key, shell) && (activeSection === key || mountedSections.has(key))
+  const pages = retained.filter(isMounted)
+  if (activeSection !== 'terminal' && !retained.includes(activeSection)) pages.push(activeSection)
   const setActiveSection = onNavigate
 
   const handleNavigate = (target: string) => {
@@ -144,16 +174,37 @@ export default function ServerPanel({ sessionId, shell = 'posix', connHost, conn
     if (isSessionActive && activeSection === 'files' && fileBrowserRef.current) {
       fileBrowserRef.current.focus()
     }
-  }, [activeSection, isSessionActive])
+  }, [activeSection, isSessionActive, sessionId])
 
   const endpoint = connHost ? parseConnectionHost(connHost) : null
   const endpointText = endpoint ? `${endpoint.host}:${endpoint.port}` : ''
   const connectionLabel = endpoint ? `${connUsername || 'root'}@${endpoint.host}` : ''
 
-  const renderContent = () => {
-    switch (activeSection) {
+  const renderContent = (page: PanelSection) => {
+    const visible = isSessionActive && page === activeSection
+    switch (page) {
+      case 'files':
+        return <FileBrowser
+          ref={fileBrowserRef}
+          isActive={visible}
+          sessionId={sessionId}
+          shell={shell}
+          connHost={connHost}
+          connUsername={connUsername}
+          jumpToPath={jumpToPath}
+          onCdHere={handleCdHere}
+          onPendingChange={busy => onPendingChange?.('files', busy)}
+          onStartUpload={files => uploadRef.current?.enqueue(sessionId, files)}
+          onNavigateToSoftware={() => setActiveSection('software')}
+        />
+      case 'sites':
+        return <SitesPanel sessionId={sessionId} onOpenFolder={handleInternalOpenFolder} visible={visible} onNavigateToSoftware={() => setActiveSection('software')} />
+      case 'software':
+        return <SoftwareRepo sessionId={sessionId} />
+      case 'update':
+        return updateStatus && onUpdate && <UpdatePanel status={updateStatus} onUpdate={onUpdate} />
       case 'dashboard':
-        return <Dashboard key={sessionId} sessionId={isConnected ? sessionId : null} isActive={isSessionActive} onNavigate={handleNavigate} />
+        return <Dashboard key={sessionId} sessionId={isConnected ? sessionId : null} isActive={visible} onNavigate={handleNavigate} />
       case 'services':
         return <WindowsServices key={sessionId} sessionId={sessionId} />
       case 'nginx':
@@ -163,7 +214,7 @@ export default function ServerPanel({ sessionId, shell = 'posix', connHost, conn
       case 'ssl':
         return <SslPanel sessionId={sessionId} />
       case 'monitor':
-        return <MonitorPanel key={sessionId} sessionId={isConnected ? sessionId : null} isActive={isSessionActive} isWindows={isWindows} />
+        return <MonitorPanel key={sessionId} sessionId={isConnected ? sessionId : null} isActive={visible} isWindows={isWindows} />
       case 'firewall':
         return <FirewallPanel sessionId={sessionId} />
       case 'port':
@@ -173,7 +224,7 @@ export default function ServerPanel({ sessionId, shell = 'posix', connHost, conn
       case 'database':
         return <DatabasePanel sessionId={sessionId} onNavigateToSoftware={() => setActiveSection('software')} />
       case 'redis':
-        return <RedisPanel sessionId={sessionId} onNavigateToSoftware={() => setActiveSection('software')} />
+        return <RedisPanel key={sessionId} sessionId={sessionId} onNavigateToSoftware={() => setActiveSection('software')} />
       case 'docker':
         return <DockerPanel sessionId={sessionId} onNavigateToSoftware={() => setActiveSection('software')} />
       case 'tunnel':
@@ -192,7 +243,7 @@ export default function ServerPanel({ sessionId, shell = 'posix', connHost, conn
 
   return (
     <div className="server-panel">
-      <div className={`sp-content ${activeSection === 'terminal' ? 'terminal-page' : ''}`}>
+      <div className={`sp-content ${activeSection === 'terminal' ? 'terminal-page' : activeSection === 'files' ? 'files-page' : ''}`}>
         <div className={`terminal-panel-slot ${isTerminalActive ? 'active' : ''}`}>
           <Terminal
             ref={setTerminalHandle}
@@ -214,21 +265,19 @@ export default function ServerPanel({ sessionId, shell = 'posix', connHost, conn
             onBackgroundOutput={onTerminalBackgroundOutput}
           />
         </div>
-        {isMounted('files') && <div style={{ display: activeSection === 'files' ? 'block' : 'none', height: '100%' }}>
-          <FileBrowser isActive={isSessionActive && activeSection === 'files'} sessionId={sessionId} shell={shell} connHost={connHost} connUsername={connUsername} jumpToPath={jumpToPath} ref={fileBrowserRef} onCdHere={handleCdHere} onPendingChange={busy => onPendingChange?.('files', busy)} onStartUpload={files => uploadRef.current?.enqueue(sessionId, files)} onNavigateToSoftware={() => setActiveSection('software')} />
-        </div>}
-        {isMounted('sites') && <div style={{ display: activeSection === 'sites' ? 'block' : 'none', height: '100%' }}>
-          <Suspense fallback={loading}><SitesPanel sessionId={sessionId} onOpenFolder={handleInternalOpenFolder} visible={isSessionActive && activeSection === 'sites'} onNavigateToSoftware={() => setActiveSection('software')} /></Suspense>
-        </div>}
-        {isMounted('software') && <div style={{ display: activeSection === 'software' ? 'block' : 'none', height: '100%' }}>
-          <Suspense fallback={loading}><SoftwareRepo sessionId={sessionId} /></Suspense>
-        </div>}
-        {isMounted('update') && <div style={{ display: activeSection === 'update' ? 'block' : 'none', height: '100%' }}>
-          <Suspense fallback={loading}>{updateStatus && onUpdate && <UpdatePanel status={updateStatus} onUpdate={onUpdate} />}</Suspense>
-        </div>}
-        {activeSection !== 'terminal' && activeSection !== 'files' && activeSection !== 'sites' && activeSection !== 'software' && activeSection !== 'update' && (
-          <Suspense fallback={loading}>{renderContent()}</Suspense>
-        )}
+        {pages.map(page => (
+          <div key={page} className="panel-page" data-page={page} hidden={page !== activeSection}
+            ref={page === activeSection ? pageRef : undefined}
+            onScroll={event => {
+              if (!event.currentTarget.hidden && retained.includes(page)) positions.current.set(page, event.currentTarget.scrollTop)
+            }}>
+            <Suspense fallback={loading}>
+              {!started && !sessionId && connectionState?.kind === 'connecting' && page !== 'update'
+                ? <div className="workspace-loading" role="status">{t('terminal.connection.connectingTo', { target: connectionLabel })}</div>
+                : renderContent(page)}
+            </Suspense>
+          </div>
+        ))}
       </div>
       {sessionId && isMounted('files') && (
         <UploadPanel

@@ -9,6 +9,9 @@
     "pagingFile": "Auslagerungsdatei"
   },
   "common": {
+    "grid": "Rasteransicht",
+    "list": "Listenansicht",
+    "lastRefresh": "Zuletzt aktualisiert",
     "save": "Speichern",
     "saving": "Wird gespeichert...",
     "cancel": "Abbrechen",
@@ -117,6 +120,10 @@
     "editToConfigure": "Bitte bearbeiten Sie die Verbindung, um die Authentifizierung zu konfigurieren."
   },
   "sidebar": {
+    "saveError": "Verbindung nicht gespeichert. Bitte die Einstellungen prüfen und erneut versuchen.",
+    "keyFile": "Schlüsseldatei",
+    "managedKey": "Verwalteter Schlüssel",
+    "managedPassword": "Verwalteter Schlüssel und Passwort",
     "servers": "Server",
     "newConnection": "Neue Verbindung",
     "editConnection": "Verbindung bearbeiten",
@@ -273,7 +280,7 @@
     }
   },
   "tunnel": {
-    "title": "SSH-Tunnel (Intranet-Penetration) New~",
+    "title": "SSH-Tunnel",
     "create": "Tunnel erstellen",
     "type": "Tunneltyp",
     "types": {
@@ -1158,6 +1165,9 @@
     "connectToInstall": "Mit einem Server verbinden, um LNMP zu installieren"
   },
   "software": {
+    "search": "Software suchen",
+    "allSoftware": "Alle",
+    "installedOnly": "Nur installierte",
     "title": "Software-Repository",
     "webServer": "Web-Server",
     "database": "Datenbank",
@@ -1274,6 +1284,14 @@
     "clearDateRange": "Datumsbereich löschen"
   },
   "home": {
+    "all": "Alle",
+    "copyAddress": "Adresse kopieren",
+    "copyFailed": "Adresse konnte nicht kopiert werden",
+    "search": "Name, Benutzer oder Adresse suchen",
+    "pinned": "Angeheftet",
+    "pin": "Server anheften",
+    "unpin": "Server lösen",
+    "reset": "Filter zurücksetzen",
     "title": "Server",
     "subtitle": "Wählen Sie einen Server zum Verbinden oder fügen Sie einen neuen hinzu.",
     "emptyTitle": "Noch keine Server",

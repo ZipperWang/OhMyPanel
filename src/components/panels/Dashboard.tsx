@@ -65,7 +65,7 @@ function percentBar(used: number, total: number): { percent: number; color: stri
 }
 
 function levelColor(pct: number): string {
-  return pct > 90 ? 'var(--red)' : pct > 70 ? 'var(--yellow)' : 'var(--accent-strong)'
+  return pct > 90 ? 'var(--red)' : pct > 70 ? 'var(--yellow)' : 'var(--accent)'
 }
 
 // 关于文案中的 **文本** 渲染为加粗
@@ -78,14 +78,21 @@ function renderEmphasis(text: string): ReactNode[] {
 function StatTile({ icon, label, value, percent, color, detail }: { icon: IconName; label: string; value: string; percent?: number; color?: string; detail?: string }) {
   return (
     <div className="dash-stat">
-      <div className="dash-stat-label">
-        <Icon name={icon} size={15} />
-        <span>{label}</span>
+      <div className="dash-stat-head">
+        <div className="dash-stat-label" title={label}>{label}</div>
+        <div className="dash-stat-value" style={{ color: percent && percent > 70 ? color : undefined }}>
+          {value.endsWith('%') ? <>{value.slice(0, -1)}<span>%</span></> : value}
+        </div>
+        <div className="dash-stat-ring" style={{ color }}>
+          <svg viewBox="0 0 64 64" aria-hidden="true">
+            <circle cx="32" cy="32" r="21" fill="currentColor" fillOpacity=".085" />
+            <circle cx="32" cy="32" r="28" fill="none" stroke="var(--bg-subtle)" strokeWidth="5" />
+            <circle className="dash-arc" cx="32" cy="32" r="28" pathLength="100" fill="none" stroke="currentColor" strokeWidth="5"
+              strokeLinecap={percent ? 'round' : 'butt'} strokeDasharray={`${Math.min(Math.max(percent || 0, 0), 100)} 100`} transform="rotate(-90 32 32)" />
+          </svg>
+          <Icon name={icon} size={20} />
+        </div>
       </div>
-      <div className="dash-stat-value">{value}</div>
-      {percent !== undefined && (
-        <div className="dash-meter"><div className="dash-meter-fill" style={{ width: `${Math.min(percent, 100)}%`, background: color }} /></div>
-      )}
       {detail && <div className="dash-stat-detail" title={detail}>{detail}</div>}
     </div>
   )
@@ -97,6 +104,8 @@ export default function Dashboard({ sessionId, isActive = true, onNavigate }: Da
   const [services, setServices] = useState<ServiceStatus[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [serviceError, setServiceError] = useState('')
+  const [lastRefresh, setLastRefresh] = useState<Date | null>(null)
   const [appVersion, setAppVersion] = useState('')
 
   useEffect(() => { getVersion().then(setAppVersion).catch(() => {}) }, [])
@@ -108,12 +117,15 @@ export default function Dashboard({ sessionId, isActive = true, onNavigate }: Da
     setLoading(true)
     setError('')
     try {
-      const [info, svcs] = await Promise.all([
+      const [info, svcs] = await Promise.allSettled([
         invoke<SystemInfo>('server_get_system_info', { sessionId }),
         invoke<ServiceStatus[]>('server_get_service_statuses', { sessionId }),
       ])
-      setSysInfo(info)
-      setServices(svcs)
+      if (info.status === 'rejected') throw info.reason
+      setSysInfo(info.value)
+      setLastRefresh(new Date())
+      setServices(svcs.status === 'fulfilled' ? svcs.value : [])
+      setServiceError(svcs.status === 'rejected' ? String(svcs.reason) : '')
     } catch (e) {
       setError(String(e))
     } finally {
@@ -144,7 +156,17 @@ export default function Dashboard({ sessionId, isActive = true, onNavigate }: Da
   }
 
   if (loading && !sysInfo) {
-    return <div className="sp-loading">{t('dashboard.loadingSystem')}</div>
+    return (
+      <div className="sp-dashboard dash-skeleton" role="status" aria-label={t('dashboard.loadingSystem')}>
+        <h1 className="page-title">{t('dashboard.title')}</h1>
+        <div className="dash-stats" aria-hidden="true">
+          {[0, 1, 2, 3].map(item => <div key={item} className="dash-stat"><span /><span /><span /></div>)}
+        </div>
+        <div className="dash-grid" aria-hidden="true">
+          {[0, 1].map(item => <div className="sp-card" key={item}><span /><span /><span /><span /><span /><span /></div>)}
+        </div>
+      </div>
+    )
   }
 
   if (error && !sysInfo) {
@@ -158,7 +180,9 @@ export default function Dashboard({ sessionId, isActive = true, onNavigate }: Da
 
   const mem = sysInfo ? percentBar(sysInfo.mem_used_mb, sysInfo.mem_total_mb) : null
   const swap = sysInfo ? percentBar(sysInfo.swap_used_mb, sysInfo.swap_total_mb) : null
-  const cpu = sysInfo && sysInfo.cpu_percent !== undefined ? percentBar(sysInfo.cpu_percent, 100) : null
+  const cpu = sysInfo && sysInfo.cpu_percent != null ? percentBar(sysInfo.cpu_percent, 100) : null
+  const busiestDisk = sysInfo?.disks.reduce<DiskInfo | undefined>((max, disk) =>
+    !max || parseInt(disk.use_percent) > parseInt(max.use_percent) ? disk : max, undefined)
 
   // 对 MySQL/MariaDB 服务去重
   const displayServices = services.filter(s => {
@@ -173,6 +197,7 @@ export default function Dashboard({ sessionId, isActive = true, onNavigate }: Da
       mariadb: 'MariaDB',
       mysql: 'MySQL',
       'php-fpm': 'PHP-FPM',
+      redis: 'Redis',
     }
     return map[name] || name
   }
@@ -189,17 +214,25 @@ export default function Dashboard({ sessionId, isActive = true, onNavigate }: Da
   return (
     <div className="sp-dashboard">
       <div className="page-header">
-        <div>
-          <h1 className="page-title">{t('dashboard.title')}</h1>
+        <div className="dash-identity">
+          <h1 className="page-title"><Icon name="dashboard" className="panel-symbol" size={38} />{t('dashboard.title')}</h1>
           <p className="page-subtitle">
-            {sysInfo ? <>{sysInfo.os.hostname} · {sysInfo.os.distro} {sysInfo.os.version}</> : t('dashboard.welcome')}
+            {sysInfo ? <><span className="status-dot connected" title={t('sidebar.connected')} />{sysInfo.os.hostname} · {sysInfo.os.distro} {sysInfo.os.version}</> : t('dashboard.welcome')}
           </p>
         </div>
-        <button className="ui-btn" onClick={fetchData} disabled={loading}>
-          <Icon name="refresh" size={14} className={loading ? 'spin' : undefined} />
-          {loading ? t('common.refreshing') : t('common.refresh')}
-        </button>
+        <div className="dash-actions">
+          <button className="ui-btn dash-refresh" onClick={fetchData} disabled={loading} title={t('common.refresh')} aria-label={t('common.refresh')}>
+            <Icon name="refresh" size={15} className={loading ? 'spin' : undefined} />
+            {lastRefresh && <time title={t('common.lastRefresh')}>{lastRefresh.toLocaleTimeString()}</time>}
+          </button>
+          {onNavigate && <>
+            <button className="ui-btn" onClick={() => onNavigate('monitor')}><Icon name="activity" />{t('nav.monitor')}</button>
+            <button className="ui-btn" onClick={() => onNavigate('files')}><Icon name="folder" />{t('nav.files')}</button>
+            <button className="ui-btn primary" onClick={() => onNavigate('terminal')}><Icon name="terminal" />{t('nav.terminal')}</button>
+          </>}
+        </div>
       </div>
+      {error && <div className="alert alert-error" role="alert">{t('common.failedToLoad', { error })}</div>}
 
       {sysInfo && (
         <div className="dash-stats">
@@ -219,7 +252,7 @@ export default function Dashboard({ sessionId, isActive = true, onNavigate }: Da
               label={t('dashboard.memory')}
               value={`${mem.percent}%`}
               percent={mem.percent}
-              color={mem.color}
+              color={mem.percent > 70 ? mem.color : 'var(--green)'}
               detail={`${formatMb(sysInfo.mem_used_mb)} / ${formatMb(sysInfo.mem_total_mb)}`}
             />
           )}
@@ -229,23 +262,25 @@ export default function Dashboard({ sessionId, isActive = true, onNavigate }: Da
               label={t(sysInfo.os.family === 'windows' ? 'windows.pagingFile' : 'dashboard.swap')}
               value={sysInfo.swap_total_mb > 0 ? `${swap.percent}%` : '—'}
               percent={sysInfo.swap_total_mb > 0 ? swap.percent : 0}
-              color={swap.color}
+              color={swap.percent > 70 ? swap.color : 'var(--violet)'}
               detail={sysInfo.swap_total_mb > 0 ? `${formatMb(sysInfo.swap_used_mb)} / ${formatMb(sysInfo.swap_total_mb)}` : t('common.disabled')}
             />
           )}
-          <StatTile
-            icon="activity"
-            label={t(sysInfo.load_avg ? 'dashboard.loadAverage' : 'dashboard.uptime')}
-            value={sysInfo.load_avg.split(/\s+/)[0] || sysInfo.uptime}
-            detail={sysInfo.load_avg ? `${sysInfo.load_avg} · ${sysInfo.uptime}` : undefined}
-          />
+          {busiestDisk && <StatTile
+            icon="hardDrive"
+            label={`${t('dashboard.disk')} · ${busiestDisk.mount}`}
+            value={busiestDisk.use_percent}
+            percent={parseInt(busiestDisk.use_percent)}
+            color={levelColor(parseInt(busiestDisk.use_percent))}
+            detail={`${busiestDisk.used} / ${busiestDisk.size}`}
+          />}
         </div>
       )}
 
       <div className="dash-grid">
         {sysInfo && (
           <section className="sp-card">
-            <div className="sp-card-title">{t('dashboard.system')}</div>
+            <h2 className="sp-card-title"><Icon name="server" size={17} />{t('dashboard.system')}</h2>
             <dl className="dash-info">
               {infoRows.map(([label, value]) => (
                 <div className="dash-info-row" key={label}>
@@ -258,8 +293,15 @@ export default function Dashboard({ sessionId, isActive = true, onNavigate }: Da
         )}
 
         <section className="sp-card">
-          <div className="sp-card-title">{t('dashboard.services')}</div>
-          {sysInfo?.os.family === 'windows' ? (
+          <h2 className="sp-card-title">
+            <Icon name="activity" size={17} />{t('dashboard.services')}
+            {!serviceError && displayServices.length > 0 && <span className="ui-badge">{displayServices.filter(s => s.active).length} / {displayServices.length}</span>}
+            {onNavigate && sysInfo?.os.family !== 'windows' && displayServices.length > 0 &&
+              <button className="dash-link" onClick={() => onNavigate('software')}>{t('software.title')}<Icon name="arrowRight" size={14} /></button>}
+          </h2>
+          {serviceError ? (
+            <div className="alert alert-error" role="alert">{t('common.failedToLoad', { error: serviceError })}</div>
+          ) : sysInfo?.os.family === 'windows' ? (
             <div className="sp-services-empty">
               <p>{t('windows.serviceSummary', { running: services.filter(s => s.active).length, total: services.length })}</p>
               <button className="ui-btn sm" onClick={() => onNavigate?.('services')}>{t('windows.services')}</button>
@@ -277,10 +319,14 @@ export default function Dashboard({ sessionId, isActive = true, onNavigate }: Da
             <div className="dash-services">
               {displayServices.map(svc => (
                 <div className="dash-service" key={svc.name}>
-                  <span className={`status-dot ${svc.active ? 'connected' : ''}`} />
+                  <span className="dash-service-icon" data-service={svc.name}>
+                    <Icon name={svc.name === 'nginx' ? 'globe' : svc.name === 'php-fpm' ? 'fileText' : svc.name === 'redis' ? 'layers' :
+                      ['mysql', 'mysqld', 'mariadb'].includes(svc.name) ? 'database' : 'server'} size={16} />
+                  </span>
                   <span className="dash-service-name">{serviceLabel(svc.name)}</span>
                   {svc.version && <span className="dash-service-version">v{svc.version}</span>}
                   <span className={`dash-pill ${svc.active ? 'ok' : 'off'}`}>
+                    <span className={`status-dot ${svc.active ? 'connected' : ''}`} />
                     {svc.active ? t('common.running') : t('common.stopped')}
                   </span>
                 </div>
@@ -292,20 +338,19 @@ export default function Dashboard({ sessionId, isActive = true, onNavigate }: Da
 
       {sysInfo && sysInfo.disks.length > 0 && (
         <section className="sp-card">
-          <div className="sp-card-title">{t('dashboard.disk')}</div>
+          <h2 className="sp-card-title"><Icon name="hardDrive" size={17} />{t('dashboard.disk')}</h2>
           <div className="dash-disks">
             {sysInfo.disks.map((d, i) => {
               const pct = parseInt(d.use_percent) || 0
               return (
                 <div className="dash-disk" key={i}>
                   <div className="dash-disk-head">
-                    <Icon name="hardDrive" size={15} />
-                    <span className="dash-disk-mount">{d.mount}</span>
-                    <span className="dash-disk-fs">{d.filesystem}</span>
+                    <span className="dash-disk-mount" title={d.mount}>{d.mount}</span>
+                    <span className="dash-disk-fs" title={d.filesystem}>{d.filesystem}</span>
+                    <div className="dash-meter"><div className="dash-meter-fill" style={{ transform: `scaleX(${Math.min(pct, 100) / 100})`, background: levelColor(pct) }} /></div>
                     <span className="dash-disk-usage">{d.used} / {d.size}</span>
                     <span className="dash-disk-pct" style={{ color: pct > 70 ? levelColor(pct) : undefined }}>{d.use_percent}</span>
                   </div>
-                  <div className="dash-meter"><div className="dash-meter-fill" style={{ width: `${pct}%`, background: levelColor(pct) }} /></div>
                 </div>
               )
             })}
@@ -313,11 +358,11 @@ export default function Dashboard({ sessionId, isActive = true, onNavigate }: Da
         </section>
       )}
 
-      <section className="sp-card dash-about">
-        <div className="sp-card-title">
+      <details className="dash-about">
+        <summary>
           {t('about.title')}
           {appVersion && <span className="ui-badge">v{appVersion}</span>}
-        </div>
+        </summary>
         <div className="sp-about-content">
           <p>{t('about.line1')}</p>
           <p>{t('about.line2')} {t('about.line3')}</p>
@@ -326,7 +371,7 @@ export default function Dashboard({ sessionId, isActive = true, onNavigate }: Da
           <p>{t('about.line6')}</p>
           <p>{t('about.line7')} <a href="#" onClick={(e) => { e.preventDefault(); open('https://github.com/ZipperWang/OhMyPanel/discussions') }}>{t('about.github')}</a></p>
         </div>
-      </section>
+      </details>
     </div>
   )
 }

@@ -9,6 +9,9 @@
     "pagingFile": "分頁檔"
   },
   "common": {
+    "grid": "網格檢視",
+    "list": "清單檢視",
+    "lastRefresh": "上次重新整理",
     "save": "儲存",
     "saving": "儲存中...",
     "cancel": "取消",
@@ -117,6 +120,10 @@
     "editToConfigure": "請編輯連線以設定認證資訊。"
   },
   "sidebar": {
+    "saveError": "連線未儲存。請檢查設定後再試。",
+    "keyFile": "金鑰檔案",
+    "managedKey": "代管金鑰",
+    "managedPassword": "代管金鑰與密碼",
     "servers": "伺服器",
     "newConnection": "新建連線",
     "editConnection": "編輯連線",
@@ -273,7 +280,7 @@
     }
   },
   "tunnel": {
-    "title": "SSH 隧道(內網穿透) New~",
+    "title": "SSH 隧道",
     "create": "建立隧道",
     "type": "隧道類型",
     "types": {
@@ -1158,6 +1165,9 @@
     "connectToInstall": "連線伺服器以安裝 LNMP"
   },
   "software": {
+    "search": "搜尋軟體",
+    "allSoftware": "全部",
+    "installedOnly": "僅顯示已安裝",
     "title": "軟體庫",
     "webServer": "Web 伺服器",
     "database": "資料庫",
@@ -1274,6 +1284,14 @@
     "clearDateRange": "清除日期範圍"
   },
   "home": {
+    "all": "全部",
+    "copyAddress": "複製位址",
+    "copyFailed": "無法複製位址",
+    "search": "搜尋名稱、使用者名稱或位址",
+    "pinned": "已釘選",
+    "pin": "釘選伺服器",
+    "unpin": "取消釘選",
+    "reset": "重設篩選",
     "title": "伺服器",
     "subtitle": "選擇一台伺服器開始連線，或新增伺服器。",
     "emptyTitle": "尚未新增伺服器",

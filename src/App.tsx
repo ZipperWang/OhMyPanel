@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useEffect, useRef, useCallback, type RefCallback } from 'react'
+import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef, useCallback, type RefCallback } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { check, type Update } from '@tauri-apps/plugin-updater'
@@ -122,13 +122,32 @@ function App() {
   const [editConnectionRequest, setEditConnectionRequest] = useState<{ id: string; requestId: number } | null>(null)
 
   // 设置
-  const [settings, setSettings] = useState<Settings>({
-    auto_reconnect: true, reconnect_interval: 5, max_reconnect_attempts: 10, close_tab_on_disconnect: false, cache_ttl_hours: 24, cache_max_files: 500, cache_enabled: true, command_timeout_minutes: 30, upload_workers: 3, theme: 'light'
+  const [settings, setSettings] = useState<Settings>(() => {
+    let theme = 'light'
+    try { if (localStorage.getItem('last_theme') === 'dark') theme = 'dark' } catch {}
+    return {
+      auto_reconnect: true, reconnect_interval: 5, max_reconnect_attempts: 10, close_tab_on_disconnect: false,
+      cache_ttl_hours: 24, cache_max_files: 500, cache_enabled: true, command_timeout_minutes: 30, upload_workers: 3, theme,
+    }
   })
 
-  // 主题变化时应用到 <html data-theme>（同时覆盖初始加载）
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', settings.theme || 'light')
+  const themeOrigin = useRef<DOMRect | null>(null)
+  useLayoutEffect(() => {
+    const theme = settings.theme === 'dark' ? 'dark' : 'light'
+    const root = document.documentElement
+    const origin = themeOrigin.current
+    themeOrigin.current = null
+    root.dataset.theme = theme
+    try { localStorage.setItem('last_theme', theme) } catch {}
+    if (!origin || document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    root.style.setProperty('--theme-x', `${origin.left + origin.width / 2}px`)
+    root.style.setProperty('--theme-y', `${origin.top + origin.height / 2}px`)
+    root.classList.add('theme-shift')
+    const timer = setTimeout(() => root.classList.remove('theme-shift'), 430)
+    return () => {
+      clearTimeout(timer)
+      root.classList.remove('theme-shift')
+    }
   }, [settings.theme])
   // ponytail：每个会话独立维护重连状态，每台服务器分别重连
   // ponytail：Map 的值存储 { name, attempt }，使重连提示条渲染时不会出现 Toast 闪烁
@@ -145,6 +164,7 @@ function App() {
   // ponytail：主动发起正常重启的会话，在断开时跳过自动重连
   const normalRebootSessionsRef = useRef(new Set<string>())
   const [connections, setConnections] = useState<SidebarConnection[]>([])
+  const [connectionsReady, setConnectionsReady] = useState(false)
   const connectionsLoadIdRef = useRef(0)
   const sessionsRef = useRef<ActiveSession[]>([])
   const settingsRef = useRef(settings)
@@ -292,10 +312,13 @@ function App() {
     const requestId = ++connectionsLoadIdRef.current
     try {
       const list = await invoke<SidebarConnection[]>('config_list')
-      if (requestId === connectionsLoadIdRef.current) setConnections(list)
+      if (requestId !== connectionsLoadIdRef.current) return null
+      setConnections(list)
       return list
     } catch {
       return null
+    } finally {
+      if (requestId === connectionsLoadIdRef.current) setConnectionsReady(true)
     }
   }, [])
 
@@ -347,6 +370,10 @@ function App() {
 
   const handleUpdateSettings = async (updates: Partial<Settings>) => {
     const newSettings = { ...settings, ...updates }
+    if (updates.theme && updates.theme !== settings.theme) {
+      const button = document.activeElement?.closest('button') ?? document.querySelector('.sb-theme')
+      themeOrigin.current = button?.getBoundingClientRect() ?? null
+    }
     setSettings(newSettings)
     autoReconnectRef.current = newSettings.auto_reconnect
     closeTabOnDisconnectRef.current = newSettings.close_tab_on_disconnect
@@ -555,7 +582,7 @@ function App() {
     return { type: 'other', message: errorMsg }
   }
 
-  const handleDirectConnect = useCallback(async (conn: SidebarConnection, replaceTabId?: string, openTerminal = false) => {
+  const handleDirectConnect = useCallback(async (conn: SidebarConnection, replaceTabId?: string, target?: 'terminal' | 'files') => {
     const existing = replaceTabId ? sessionsRef.current.find(session => session.tabId === replaceTabId) : undefined
     if (replaceTabId && !existing) return
     if (existing && pendingWork.current.get(existing.tabId)?.size && !window.confirm(t('terminal.tabs.pendingWork', { name: existing.alias || existing.name }))) return
@@ -570,7 +597,7 @@ function App() {
       setError('')
       const hostKey = `${conn.host}_${conn.port}`
       const panelKey = `lastPanel_${username}@${hostKey}`
-      const estCols = Math.max(80, Math.floor((window.innerWidth - (sidebarCollapsedRef.current ? 64 : 240) - 40) / 8.4))
+      const estCols = Math.max(80, Math.floor((window.innerWidth - (sidebarCollapsedRef.current ? 60 : 208) - 40) / 8.4))
       const estRows = Math.max(24, Math.floor((window.innerHeight - 100) / 17))
       let sid = ''
       try {
@@ -583,7 +610,7 @@ function App() {
           await invoke('ssh_disconnect', { sessionId: existing.sessionId }).catch(() => {})
           clearTerminalOutput(existing.sessionId)
         }
-        const savedPanelValue = openTerminal ? 'terminal' : await invoke<string>('ui_state_get', { key: panelKey }).catch(() => '')
+        const savedPanelValue = target ?? await invoke<string>('ui_state_get', { key: panelKey }).catch(() => '')
         if (!connectingTabIdsRef.current.has(tabId)) return
         const savedPanel: PanelSection = isPanelSection(savedPanelValue) ? savedPanelValue : 'dashboard'
         const placeholder: ActiveSession = {
@@ -602,7 +629,7 @@ function App() {
           ? sessionsRef.current.map(session => session.tabId === tabId ? placeholder : session)
           : [...sessionsRef.current, placeholder]
         setSessions(sessionsRef.current)
-        setSessionSections(prev => prev.has(tabId) ? prev : new Map(prev).set(tabId, placeholder.initialSection))
+        setSessionSections(prev => !target && prev.has(tabId) ? prev : new Map(prev).set(tabId, target ?? placeholder.initialSection))
         setConnectionErrors(prev => { const next = new Map(prev); next.delete(tabId); return next })
         activateSession(tabId)
         await ensureTerminalOutputBroker()
@@ -707,22 +734,23 @@ function App() {
     void doConnect(conn.username, password, keyPath)
   }, [loadConnections, activateSession, t])
 
-  const handleSelectConnection = (conn: SidebarConnection) => {
+  const handleSelectConnection = (conn: SidebarConnection, target?: 'terminal' | 'files') => {
     const matching = sessionsRef.current.filter(session => session.configId === conn.id)
     const existing = tabHistoryRef.current.find(id => connectedTabIds.has(id) && matching.some(session => session.tabId === id))
       ?? matching.find(session => connectedTabIds.has(session.tabId))?.tabId
       ?? matching[0]?.tabId
     if (existing) {
+      if (target) navigateSession(existing, target)
       activateSession(existing)
       return
     }
-    void handleDirectConnect(conn)
+    void handleDirectConnect(conn, undefined, target)
   }
 
-  const handleSidebarConnect = (conn: SidebarConnection) => {
+  const handleSidebarConnect = (conn: SidebarConnection, target?: 'terminal' | 'files') => {
     const idle = sessionsRef.current.filter(session => session.configId === conn.id && ['disconnected', 'authentication-failed'].includes(getConnectionState(session.tabId).kind))
     const reusable = idle.find(session => session.tabId === activeTabIdRef.current) ?? idle[0]
-    void handleDirectConnect(conn, reusable?.tabId)
+    void handleDirectConnect(conn, reusable?.tabId, target)
   }
 
   // 监听来自侧边栏的 reconnect-after-edit 事件（连接按钮）
@@ -780,7 +808,7 @@ function App() {
       const connections = await invoke<TerminalSavedConnection[]>('config_list')
       const connection = connections.find(item => item.id === session.configId)
       if (!connection) throw new Error(t('terminal.connection.configurationMissing'))
-      await handleDirectConnect(connection, undefined, true)
+      await handleDirectConnect(connection, undefined, 'terminal')
     } catch (duplicateError) {
       const message = String(duplicateError)
       setErrorDialog({ visible: true, message, type: 'connection' })
@@ -884,6 +912,8 @@ function App() {
       commandAvailable={activePanelSection === 'terminal'}
       connections={connections}
       onActivate={activateSession}
+      onHome={() => setActiveTabId(null)}
+      onSearch={() => activeTermRef.current?.openSearch()}
       onFocusTerminal={() => activeTermRef.current?.focus()}
       onTerminal={id => { navigateSession(id, 'terminal'); activateSession(id) }}
       onDuplicate={id => void duplicateSession(id)}
@@ -894,7 +924,7 @@ function App() {
       onReconnect={id => void reconnectSession(id)}
       onClose={closeSession}
       onNewSession={requestNewSession}
-      onConnect={connection => void handleDirectConnect(connection, undefined, true)}
+      onConnect={connection => void handleDirectConnect(connection, undefined, 'terminal')}
       onOpenCommandPalette={() => activeTermRef.current?.openCommandPalette()}
       onOpenSnippets={() => activeTermRef.current?.openSnippets()}
       onReorder={reorderSessions}
@@ -916,7 +946,7 @@ function App() {
   }
 
   return (
-    <div className={`app ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+    <div data-section={activeSession ? activePanelSection : undefined} className={`app ${!activeSession ? 'home-mode' : sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
       <Sidebar
         connections={connections}
         onConnectionsChanged={async () => { await loadConnections() }}
@@ -930,10 +960,9 @@ function App() {
         shell={activeSession?.shell}
         navEnabled={activeSession !== null}
         onNavigate={navigateActive}
-        onNavigateBlocked={() => showToast(t('common.connectFirst'))}
         theme={settings.theme}
         onToggleTheme={() => void handleUpdateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })}
-        collapsed={sidebarCollapsed}
+        collapsed={!!activeSession && sidebarCollapsed}
         onToggleCollapsed={toggleSidebarCollapsed}
         newConnectionRequestId={newConnectionRequestId}
         editConnectionRequest={editConnectionRequest}
@@ -999,7 +1028,7 @@ function App() {
             <div className="split-full">
               {sessions.map(s => (
               <div key={s.tabId} className={`server-session ${s.tabId === activeTabId ? 'active' : ''}`}>
-                <Suspense fallback={<div className="sp-loading">{t('common.loading')}</div>}>
+                <Suspense fallback={<div className="workspace-loading" role="status">{t('common.loading')}</div>}>
                   <ServerPanel
                     sessionId={s.sessionId}
                     shell={s.shell}
@@ -1039,15 +1068,18 @@ function App() {
                 </Suspense>
               </div>
               ))}
-              {sessions.length === 0 && (
+              {!activeSession && (
                 <div className="server-session active">
-                  <ServerHome
+                  {!connectionsReady ? <div className="workspace-loading" role="status">{t('common.loading')}</div> : <ServerHome
                     connections={connections}
                     connectingIds={connectingServerIds}
-                    onConnect={conn => void handleDirectConnect(conn)}
+                    connectedIds={connectedServerIds}
+                    onConnect={(conn, target) => connectedServerIds.includes(conn.id)
+                      ? handleSelectConnection(conn, target)
+                      : handleSidebarConnect(conn, target)}
                     onEdit={conn => requestEditConnection(conn.id)}
                     onNew={requestNewSession}
-                  />
+                  />}
                 </div>
               )}
             </div>

@@ -1,3 +1,4 @@
+import Icon from '../icons'
 import { useState, useEffect, useCallback } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { useTranslation } from 'react-i18next'
@@ -112,10 +113,10 @@ export default function PortPanel({ sessionId, isWindows }: PortPanelProps) {
   return (
     <div className="firewall-panel">
       <div className="firewall-header">
-        <h2>{t('port.title')}</h2>
+        <h2><Icon name="plug" className="panel-symbol" size={37} />{t('port.title')}</h2>
         <div className="firewall-header-actions">
           <button className="firewall-refresh" onClick={fetchPorts} disabled={loading}>
-            {loading ? '...' : `↻ ${t('common.refresh')}`}
+            <Icon name="refresh" size={15} className={loading ? 'spin' : ''} />{t('common.refresh')}
           </button>
         </div>
       </div>
@@ -132,7 +133,7 @@ export default function PortPanel({ sessionId, isWindows }: PortPanelProps) {
       {/* 查询栏 */}
       <div className="fw-toolbar" style={{ marginBottom: 12 }}>
         <input
-          className="fw-search"
+          className="fw-search" aria-label={t('port.searchPlaceholder')}
           placeholder={t('port.searchPlaceholder')}
           value={queryPort}
           inputMode="numeric"
@@ -171,7 +172,7 @@ export default function PortPanel({ sessionId, isWindows }: PortPanelProps) {
       )}
 
       {ports.length > 0 && (
-        <div className="firewall-rules-table">
+        <div className="firewall-rules-table port-table">
           <div className="firewall-table-header">
             <span className="fw-col-action">{t('port.pid')}</span>
             <span className="fw-col-proto">{t('port.protocol')}</span>
@@ -199,7 +200,7 @@ export default function PortPanel({ sessionId, isWindows }: PortPanelProps) {
                   title={p.pid == null ? t('port.noPidTitle') : t('port.killTitle', { pid: p.pid })}
                   onClick={() => openKillDialog(p)}
                 >
-                  ✕
+                  <Icon name="x" />
                 </button>
               </span>
             </div>

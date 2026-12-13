@@ -9,6 +9,9 @@
     "pagingFile": "Arquivo de paginação"
   },
   "common": {
+    "grid": "Ver em grade",
+    "list": "Ver em lista",
+    "lastRefresh": "Última atualização",
     "save": "Salvar",
     "saving": "Salvando...",
     "cancel": "Cancelar",
@@ -117,6 +120,10 @@
     "editToConfigure": "Edite a conexão para configurar a autenticação."
   },
   "sidebar": {
+    "saveError": "Não foi possível salvar a conexão. Confira as configurações e tente novamente.",
+    "keyFile": "Arquivo de chave",
+    "managedKey": "Chave gerenciada",
+    "managedPassword": "Chave gerenciada e senha",
     "servers": "Servidores",
     "newConnection": "Nova conexão",
     "editConnection": "Editar conexão",
@@ -273,7 +280,7 @@
     }
   },
   "tunnel": {
-    "title": "Túneis SSH (penetração de intranet) New~",
+    "title": "Túneis SSH",
     "create": "Criar Túnel",
     "type": "Tipo de Túnel",
     "types": {
@@ -1158,6 +1165,9 @@
     "connectToInstall": "Conecte-se a um servidor para instalar LNMP"
   },
   "software": {
+    "search": "Buscar software",
+    "allSoftware": "Todos",
+    "installedOnly": "Apenas instalados",
     "title": "Repositório de software",
     "webServer": "Servidor Web",
     "database": "Banco de dados",
@@ -1274,6 +1284,14 @@
     "clearDateRange": "Limpar intervalo de datas"
   },
   "home": {
+    "all": "Todos",
+    "copyAddress": "Copiar endereço",
+    "copyFailed": "Não foi possível copiar o endereço",
+    "search": "Buscar por nome, usuário ou endereço",
+    "pinned": "Fixados",
+    "pin": "Fixar servidor",
+    "unpin": "Desafixar servidor",
+    "reset": "Limpar filtros",
     "title": "Servidores",
     "subtitle": "Escolha um servidor para conectar ou adicione um novo.",
     "emptyTitle": "Nenhum servidor ainda",

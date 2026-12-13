@@ -1,3 +1,4 @@
+import Icon from '../icons'
 import { useState, useEffect, useRef } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -33,6 +34,8 @@ interface MysqlVariant {
 export default function SoftwareRepo({ sessionId }: SoftwareRepoProps) {
   const { t } = useTranslation()
   const [state, setState] = useState<PanelState>('loading')
+  const [query, setQuery] = useState('')
+  const [installedOnly, setInstalledOnly] = useState(false)
   const [software, setSoftware] = useState<SoftwareInfo[]>([])
   const [error, setError] = useState('')
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null)
@@ -569,21 +572,29 @@ export default function SoftwareRepo({ sessionId }: SoftwareRepoProps) {
     { key: 'custom', label: t('software.customCategory') },
   ]
 
+  const filter = query.trim().toLowerCase()
+  const groups = categories.map(category => {
+    const entries = category.key === 'custom' ? customSoftware : software.filter(sw => sw.category === category.key)
+    const items = entries.filter(sw => (!installedOnly || sw.installed) &&
+      (!filter || [sw.name, sw.display_name, sw.service_name, sw.version].join(' ').toLowerCase().includes(filter)))
+    return { ...category, items }
+  }).filter(group => group.items.length > 0)
+
   return (
     <div className="sw-panel">
       <div className="sw-header">
-        <h2>{t('software.title')}</h2>
+        <h2><Icon name="package" className="panel-symbol" size={37} />{t('software.title')}</h2>
         <div style={{ display: 'flex', gap: '8px' }}>
           {state === 'running' && (
             <button className="sw-action-btn primary" onClick={() => { setState('ready'); setLogs([]); setLogStatus(null); setRawOutput(''); loadSoftware() }}>
               ← {t('common.back', 'Back')}
             </button>
           )}
-          <button className="sw-action-btn small primary" onClick={() => { setAddCustomModalOpen(true); setAddCustomError('') }} disabled={state === 'running'}>
-            + {t('software.addCustomSoftware')}
+          <button className="ui-btn primary" onClick={() => { setAddCustomModalOpen(true); setAddCustomError('') }} disabled={state === 'running'}>
+            <Icon name="plus" />{t('software.addCustomSoftware')}
           </button>
           <button className="sp-refresh-btn" onClick={loadSoftware} disabled={state === 'loading' || state === 'running'}>
-            {state === 'loading' ? t('common.loading') : t('common.refresh')}
+            <Icon name="refresh" size={15} className={state === 'loading' ? 'spin' : ''} />{t('common.refresh')}
           </button>
         </div>
       </div>
@@ -598,8 +609,8 @@ export default function SoftwareRepo({ sessionId }: SoftwareRepoProps) {
 
       {state === 'error' && software.length === 0 && (
         <div className="sp-error">
-          <p>Failed to load: {error}</p>
-          <button className="sp-retry-btn" onClick={loadSoftware}>Retry</button>
+          <p>{t('common.failedToLoad', { error })}</p>
+          <button className="sp-retry-btn" onClick={loadSoftware}>{t('common.retry')}</button>
         </div>
       )}
 
@@ -665,21 +676,21 @@ export default function SoftwareRepo({ sessionId }: SoftwareRepoProps) {
         </div>
       )}
 
-      {/* 软件包源管理卡片 */}
       {(state === 'ready' || state === 'error') && (
-        <div className="sw-sources-card">
-          <div className="sw-sources-header">
-            <h3>{t('software.packageSourcesTitle')}</h3>
+        <div className="sw-toolbar">
+          <label className="ui-search">
+            <Icon name="search" />
+            <input type="search" placeholder={t('software.search')} aria-label={t('software.search')}
+              value={query} onChange={e => setQuery(e.target.value)} />
+          </label>
+          <div className="sw-filter">
+            <button aria-pressed={!installedOnly} onClick={() => setInstalledOnly(false)}>{t('software.allSoftware')}</button>
+            <button aria-pressed={installedOnly} onClick={() => setInstalledOnly(true)}>{t('software.installedOnly')}</button>
           </div>
-          <div className="sw-sources-actions">
-            <button
-              className="sw-action-btn small primary"
-              onClick={handleCleanAndUpdateSources}
-              disabled={cleaningSources}
-            >
-              {cleaningSources ? t('software.updatingSources') : t('software.cleanSources')}
-            </button>
-          </div>
+          <button className="ui-btn" title={t('software.packageSourcesTitle')} onClick={handleCleanAndUpdateSources} disabled={cleaningSources}>
+            <Icon name="package" />
+            {cleaningSources ? t('software.updatingSources') : t('software.cleanSources')}
+          </button>
         </div>
       )}
 
@@ -716,34 +727,26 @@ export default function SoftwareRepo({ sessionId }: SoftwareRepoProps) {
       {/* 软件网格 */}
       {(state === 'ready' || state === 'error') && software.length > 0 && (
         <div className="sw-categories">
-          {categories.map(cat => {
-            const items = cat.key === 'custom'
-              ? customSoftware
-              : software.filter(s => s.category === cat.key)
-            if (items.length === 0 && cat.key !== 'web' && cat.key !== 'custom') return null
-            if (cat.key === 'custom' && items.length === 0) return null
+          {!groups.length && <div className="sp-empty">{t('terminal.search.noResults')}</div>}
+          {groups.map(cat => {
+            const items = cat.items
             return (
-              <div key={cat.key} className="sw-category">
-                <div className="sw-category-title">{cat.label}</div>
+              <div key={cat.key} className="sw-category" data-category={cat.key}>
+                <div className="sw-category-title">{cat.label}<span className="ui-badge">{items.length}</span></div>
                 <div className="sw-grid">
                   {items.map(sw => (
                     <div key={sw.name} className={`sw-card ${sw.installed ? 'installed' : ''}`}>
                       <div className="sw-card-header">
-                        <span className="sw-card-name">{sw.display_name}</span>
-                        <span className={`sw-status-dot ${sw.running ? 'running' : sw.installed ? 'stopped' : ''}`} />
-                      </div>
-
-                      <div className="sw-card-info">
-                        {sw.installed ? (
-                          <>
-                            <span className="sw-version">{sw.name === 'php' ? (sw.version || t('software.installMultiplePHP')) : (sw.version || t('software.installed'))}</span>
-                            <span className={`sw-state-label ${sw.running ? 'running' : 'stopped'}`}>
-                              {sw.running ? t('software.runningLabel') : sw.service_name ? t('software.stoppedLabel') : t('software.installedLabel')}
-                            </span>
-                          </>
-                        ) : (
-                          <span className="sw-not-installed">{t('software.notInstalledLabel')}</span>
-                        )}
+                        <span className="sw-mark" aria-hidden="true">{sw.display_name.trim().slice(0, 1).toUpperCase()}</span>
+                        <div className="sw-card-heading">
+                          <span className="sw-card-name" title={sw.display_name}>{sw.display_name}</span>
+                          {sw.installed && <span className="sw-version" title={sw.version}>
+                            {sw.version || (sw.name === 'php' ? t('software.installMultiplePHP') : t('software.installed'))}
+                          </span>}
+                        </div>
+                        <span className={`sw-status ${sw.running ? 'running' : sw.installed && sw.service_name ? 'stopped' : ''}`}>
+                          {t(sw.running ? 'software.runningLabel' : !sw.installed ? 'software.notInstalledLabel' : sw.service_name ? 'software.stoppedLabel' : 'software.installedLabel')}
+                        </span>
                       </div>
 
                       <div className="sw-card-actions">

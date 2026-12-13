@@ -1,3 +1,4 @@
+import Icon from '../icons'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -186,29 +187,31 @@ export default function SitesPanel({ sessionId, onOpenFolder, visible, onNavigat
 
   if (!sessionId) return <div className="sp-empty">{t('common.connectFirst')}</div>
 
+  const matchingSites = sites.filter(site => site.domain.toLowerCase().includes(searchQuery.trim().toLowerCase()))
+
   return (
     <div className="sites-panel">
       <div className="sites-header">
-        <h2>{t('sites.title')}</h2>
+        <h2><Icon name="globe" className="panel-symbol" size={37} />{t('sites.title')}</h2>
         <div className="sites-header-actions">
-          <input
-            type="text"
+          {view === 'list' && <input
+            type="search" aria-label={t('sites.searchDomain')}
             className="sites-search"
             placeholder={t('sites.searchDomain')}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-          />
+          />}
           {msg && <span className="sites-msg">{msg}</span>}
           <button
             className="svc-cfg-btn"
             onClick={fetchSites}
             disabled={loading}
           >
-            {loading ? t('common.loading') : t('common.refresh')}
+            <Icon name="refresh" size={15} className={loading ? 'spin' : ''} />{t('common.refresh')}
           </button>
           {view !== 'create' && (
             <button
-              className="svc-cfg-btn primary"
+              className="ui-btn primary"
               onClick={() => setView('create')}
             >
               {t('sites.newSite')}
@@ -261,25 +264,20 @@ export default function SitesPanel({ sessionId, onOpenFolder, visible, onNavigat
             </div>
           ) : (
             <>
-              {searchQuery && (
-                <div style={{ color: 'var(--red)', marginBottom: '12px', fontSize: '14px' }}>
-                  {t('sites.searchResultsHint')}
-                </div>
-              )}
+              {!matchingSites.length && <div className="sp-empty" role="status">{t('terminal.search.noResults')}</div>}
               <div className="sites-grid">
-              {sites
-                .filter(s => !searchQuery || s.domain.toLowerCase().includes(searchQuery.toLowerCase()))
-                .map((site) => (
+              {matchingSites.map(site => (
                 <div className={`site-card ${site.enabled ? 'running' : 'stopped'}`} key={site.config_path}>
                   <div className="site-card-header">
                     <div className="site-domain">
-                      <span
+                      <Icon name="globe" className="site-symbol" size={28} />
+                      <button
                         className="site-domain-text"
                         onClick={() => openEdit(site)}
-                        title="Click to edit site"
+                        title={t('common.edit')}
                       >
                         {site.domain}
-                      </span>
+                      </button>
                       {site.ssl && <span className="site-ssl-badge">SSL</span>}
                     </div>
                     <span className={`site-state ${site.enabled ? 'on' : 'off'}`}>
@@ -288,11 +286,11 @@ export default function SitesPanel({ sessionId, onOpenFolder, visible, onNavigat
                   </div>
                   <div className="site-card-body">
                     <div className="site-info-row">
-                      <span
+                      <button
                         className="site-info-value mono site-root-link"
                         onClick={() => onOpenFolder?.(site.root)}
-                        title="Open in File Browser"
-                      >{site.root}</span>
+                        title={t('nav.files') + ' · ' + site.root}
+                      ><Icon name="folder" size={14} />{site.root}</button>
                     </div>
                     {site.php_version && (
                       <div className="site-info-row">

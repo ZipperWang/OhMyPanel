@@ -1,3 +1,4 @@
+import Icon from '../icons'
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { useTranslation } from 'react-i18next'
@@ -244,15 +245,15 @@ export default function FirewallPanel({ sessionId }: FirewallPanelProps) {
   return (
     <div className="firewall-panel">
       <div className="firewall-header">
-        <h2>{t('firewall.title')}</h2>
+        <h2><Icon name="shield" className="panel-symbol" size={37} />{t('firewall.title')}</h2>
         <div className="firewall-header-actions">
           {managed && stats.total > 0 && (
             <button className="firewall-refresh" onClick={handleCopyAll} disabled={!!actionLoading}>
-              ⧉ {t('firewall.copyAll')}
+              <Icon name="copy" size={15} /> {t('firewall.copyAll')}
             </button>
           )}
           <button className="firewall-refresh" onClick={fetchRules} disabled={loading}>
-            {loading ? '...' : `↻ ${t('common.refresh')}`}
+            <Icon name="refresh" size={15} className={loading ? 'spin' : ''} />{t('common.refresh')}
           </button>
         </div>
       </div>
@@ -287,6 +288,7 @@ export default function FirewallPanel({ sessionId }: FirewallPanelProps) {
             {managed && (
               <button
                 className={`firewall-toggle ${info.enabled ? 'on' : 'off'} ${toggling ? 'loading' : ''}`}
+                role="switch" aria-checked={info.enabled} aria-label={t('firewall.title')}
                 onClick={handleToggle}
                 disabled={toggling}
                 title={info.enabled ? t('firewall.disableFirewall') : t('firewall.enableFirewall')}
@@ -302,18 +304,22 @@ export default function FirewallPanel({ sessionId }: FirewallPanelProps) {
           {/* 统计卡片 */}
           <div className="fw-stats">
             <div className="fw-stat-card total">
+              <Icon name="layers" />
               <span className="fw-stat-num">{stats.total}</span>
               <span className="fw-stat-label">{t('firewall.statsTotal')}</span>
             </div>
             <div className="fw-stat-card allow">
+              <Icon name="check" />
               <span className="fw-stat-num">{stats.allow}</span>
               <span className="fw-stat-label">{t('firewall.allow')}</span>
             </div>
             <div className="fw-stat-card deny">
+              <Icon name="x" />
               <span className="fw-stat-num">{stats.deny}</span>
               <span className="fw-stat-label">{t('firewall.deny')}</span>
             </div>
             <div className="fw-stat-card reject">
+              <Icon name="shield" />
               <span className="fw-stat-num">{stats.reject}</span>
               <span className="fw-stat-label">{t('firewall.reject')}</span>
             </div>
@@ -351,7 +357,7 @@ export default function FirewallPanel({ sessionId }: FirewallPanelProps) {
           {/* 工具栏 */}
           <div className="fw-toolbar">
             <input
-              className="fw-search"
+              className="fw-search" type="search" aria-label={t('firewall.searchPlaceholder')}
               placeholder={t('firewall.searchPlaceholder')}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -455,7 +461,7 @@ export default function FirewallPanel({ sessionId }: FirewallPanelProps) {
                           disabled={!!actionLoading}
                           title={t('firewall.copyRule')}
                         >
-                          ⧉
+                          <Icon name="copy" size={15} />
                         </button>
                         <button
                           className="fw-delete-btn"
@@ -463,7 +469,7 @@ export default function FirewallPanel({ sessionId }: FirewallPanelProps) {
                           disabled={!!actionLoading || !info.enabled}
                           title={t('firewall.removeRule')}
                         >
-                          ✕
+                          <Icon name="trash" size={15} />
                         </button>
                       </span>
                     </div>
@@ -471,7 +477,7 @@ export default function FirewallPanel({ sessionId }: FirewallPanelProps) {
                       <div className="fw-rule-detail">
                         <div className="fw-rule-detail-head">
                           <span>{t('firewall.viewRaw')}</span>
-                          <button className="firewall-refresh" onClick={() => handleCopyRule(rule)}>⧉ {t('firewall.copyRule')}</button>
+                          <button className="firewall-refresh" onClick={() => handleCopyRule(rule)}><Icon name="copy" size={15} /> {t('firewall.copyRule')}</button>
                         </div>
                         <code className="fw-rule-raw">{rule.raw}</code>
                       </div>

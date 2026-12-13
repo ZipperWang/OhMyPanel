@@ -1,3 +1,4 @@
+import Icon from '../icons'
 import { useState, useEffect } from 'react'
 import { getVersion } from '@tauri-apps/api/app'
 import { open } from '@tauri-apps/plugin-shell'
@@ -24,15 +25,17 @@ export default function UpdatePanel({ status, onUpdate }: { status: UpdateStatus
   }, [])
 
   return (
-    <div className="sp-page" style={{ padding: '24px 32px', maxWidth: 600 }}>
-      <h2 style={{ margin: '0 0 20px', fontSize: 18, fontWeight: 600, color: 'var(--text-strong)' }}>{t('settings.softwareUpdate')}</h2>
+    <div className="sp-page update-panel">
+      <h2><Icon name="update" className="panel-symbol" size={37} />{t('settings.softwareUpdate')}</h2>
       <div className="settings-card">
+        <div className="settings-card-header"><img src="/app-icon.png" width="32" alt="" />OhMyPanel</div>
         <div className="settings-card-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div className="settings-row">
             <span className="settings-label">{t('settings.currentVersion')}</span>
             <span className="settings-value" style={{ fontFamily: 'var(--font-mono)' }}>{appVersion || '—'}</span>
           </div>
-          <button className="svc-cfg-btn primary" onClick={onUpdate} disabled={busy}>
+          <button className="ui-btn primary" onClick={onUpdate} disabled={busy}>
+            <Icon name="update" />
             {phase === 'ready' ? t('settings.restartNow') : phase === 'checking' ? t('settings.checking') :
               busy ? t('common.loading') : t('settings.checkUpdates')}
           </button>
@@ -48,7 +51,7 @@ export default function UpdatePanel({ status, onUpdate }: { status: UpdateStatus
             {phase === 'error' && (/timed? ?out/i.test(error ?? '') ? t('settings.updateTimedOut') : t('settings.updateCheckFailed', { error }))}
           </div>
           {phase === 'error' && <div>{t('settings.updateFailedProxyHint')}</div>}
-          <button className="ui-btn" onClick={() => void open(releases)}>GitHub Releases ↗</button>
+          <button className="ui-btn" onClick={() => void open(releases)}>GitHub Releases <Icon name="externalLink" size={14} /></button>
         </div>
       </div>
     </div>

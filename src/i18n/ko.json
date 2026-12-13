@@ -9,6 +9,9 @@
     "pagingFile": "페이징 파일"
   },
   "common": {
+    "grid": "격자 보기",
+    "list": "목록 보기",
+    "lastRefresh": "마지막 새로 고침",
     "save": "저장",
     "saving": "저장 중...",
     "cancel": "취소",
@@ -117,6 +120,10 @@
     "editToConfigure": "연결을 편집하여 인증을 구성하세요."
   },
   "sidebar": {
+    "saveError": "연결을 저장하지 못했습니다. 설정을 확인하고 다시 시도하세요.",
+    "keyFile": "키 파일",
+    "managedKey": "관리형 키",
+    "managedPassword": "관리형 키 및 비밀번호",
     "servers": "서버",
     "newConnection": "새 연결",
     "editConnection": "연결 편집",
@@ -273,7 +280,7 @@
     }
   },
   "tunnel": {
-    "title": "SSH 터널 (인트라넷 침투) New~",
+    "title": "SSH 터널",
     "create": "터널 만들기",
     "type": "터널 유형",
     "types": {
@@ -1158,6 +1165,9 @@
     "connectToInstall": "LNMP를 설치하려면 서버에 연결하세요"
   },
   "software": {
+    "search": "소프트웨어 검색",
+    "allSoftware": "전체",
+    "installedOnly": "설치된 항목만",
     "title": "소프트웨어 저장소",
     "webServer": "웹 서버",
     "database": "데이터베이스",
@@ -1274,6 +1284,14 @@
     "clearDateRange": "날짜 범위 지우기"
   },
   "home": {
+    "all": "전체",
+    "copyAddress": "주소 복사",
+    "copyFailed": "주소를 복사하지 못했습니다",
+    "search": "이름, 사용자 이름 또는 주소로 검색",
+    "pinned": "고정됨",
+    "pin": "서버 고정",
+    "unpin": "고정 해제",
+    "reset": "필터 초기화",
     "title": "서버",
     "subtitle": "연결할 서버를 선택하거나 새 서버를 추가하세요.",
     "emptyTitle": "아직 서버가 없습니다",

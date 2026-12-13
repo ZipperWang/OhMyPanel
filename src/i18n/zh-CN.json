@@ -9,6 +9,9 @@
     "pagingFile": "分页文件"
   },
   "common": {
+    "grid": "网格视图",
+    "list": "列表视图",
+    "lastRefresh": "上次刷新",
     "save": "保存",
     "saving": "保存中...",
     "cancel": "取消",
@@ -117,6 +120,10 @@
     "editToConfigure": "请编辑连接以配置认证信息。"
   },
   "sidebar": {
+    "saveError": "连接未保存。请检查配置后重试。",
+    "keyFile": "密钥文件",
+    "managedKey": "托管密钥",
+    "managedPassword": "托管密钥和密码",
     "servers": "服务器",
     "newConnection": "新建连接",
     "editConnection": "编辑连接",
@@ -273,7 +280,7 @@
     }
   },
   "tunnel": {
-    "title": "SSH 隧道(内网穿透) New~",
+    "title": "SSH 隧道",
     "create": "创建隧道",
     "type": "隧道类型",
     "types": {
@@ -1158,6 +1165,9 @@
     "connectToInstall": "连接服务器以安装 LNMP"
   },
   "software": {
+    "search": "搜索软件",
+    "allSoftware": "全部",
+    "installedOnly": "仅看已安装",
     "title": "软件仓库",
     "webServer": "Web 服务器",
     "database": "数据库",
@@ -1274,6 +1284,14 @@
     "clearDateRange": "清除日期范围"
   },
   "home": {
+    "all": "全部",
+    "copyAddress": "复制地址",
+    "copyFailed": "地址复制失败",
+    "search": "搜索名称、用户名或地址",
+    "pinned": "已置顶",
+    "pin": "置顶服务器",
+    "unpin": "取消置顶",
+    "reset": "重置筛选",
     "title": "服务器",
     "subtitle": "选择一台服务器开始连接，或添加新的服务器。",
     "emptyTitle": "还没有服务器",

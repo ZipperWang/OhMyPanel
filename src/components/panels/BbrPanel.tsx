@@ -1,3 +1,4 @@
+import Icon from '../icons'
 import { useState, useEffect, useCallback } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { useTranslation } from 'react-i18next'
@@ -57,11 +58,11 @@ export default function BbrPanel({ sessionId }: BbrPanelProps) {
 
   return (
     <div className="settings-panel">
-      <h2 className="settings-panel-title">{t('bbr.title')}</h2>
+      <h2 className="settings-panel-title"><Icon name="gauge" className="panel-symbol" size={37} />{t('bbr.title')}</h2>
 
-      <div className="settings-section">
-        <div className="settings-section-header">{t('bbr.tcpCongestion')}</div>
-        <div className="settings-section-body">
+      <div className="settings-card">
+        <div className="settings-card-header"><Icon name="gauge" />{t('bbr.tcpCongestion')}</div>
+        <div className="settings-card-body">
           <div className="settings-row">
             <span className="settings-label">
               {t('bbr.bbrAlgorithm')}
@@ -76,6 +77,7 @@ export default function BbrPanel({ sessionId }: BbrPanelProps) {
               {bbrStatus && (
                 <button
                   className={`firewall-toggle ${bbrStatus.enabled ? 'on' : 'off'} ${bbrSaving ? 'loading' : ''}`}
+                  role="switch" aria-label={t('bbr.bbrAlgorithm')} aria-checked={bbrStatus.enabled}
                   onClick={handleToggle}
                   disabled={bbrSaving}
                 >

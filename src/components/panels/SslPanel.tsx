@@ -1,3 +1,4 @@
+import Icon from '../icons'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen, emit } from '@tauri-apps/api/event'
@@ -27,6 +28,8 @@ interface SslLog {
 export default function SslPanel({ sessionId }: SslPanelProps) {
   const { t } = useTranslation()
   const [sites, setSites] = useState<SiteInfo[]>([])
+  const [search, setSearch] = useState('')
+  const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [logs, setLogs] = useState<Record<string, SslLog>>({})
   const logEndRef = useRef<HTMLDivElement>(null)
@@ -34,11 +37,12 @@ export default function SslPanel({ sessionId }: SslPanelProps) {
   const fetchSites = useCallback(async () => {
     if (!sessionId) return
     setLoading(true)
+    setError('')
     try {
       const result = await invoke<SiteInfo[]>('server_list_sites', { sessionId })
       setSites(result)
-    } catch {
-      // 忽略
+    } catch (reason) {
+      setError(String(reason))
     } finally {
       setLoading(false)
     }
@@ -121,36 +125,43 @@ export default function SslPanel({ sessionId }: SslPanelProps) {
   // 查找有活动日志的域名
   const activeLog = Object.values(logs).find(l => l.status === 'installing')
     || Object.values(logs).find(l => l.status !== 'idle')
+  const matchingSites = sites.filter(site => site.domain.toLowerCase().includes(search.trim().toLowerCase()))
 
   return (
     <div className="ssl-panel">
       <div className="panel-header">
-        <h2>{t('ssl.title')}</h2>
-        <button className="svc-cfg-btn" onClick={fetchSites} disabled={loading}>
-          {loading ? t('common.loading') : t('common.refresh')}
-        </button>
+        <h2><Icon name="lock" className="panel-symbol" size={37} />{t('ssl.title')}</h2>
+        <div className="sites-header-actions">
+          <input className="sites-search" type="search" placeholder={t('sites.searchDomain')} aria-label={t('sites.searchDomain')}
+            value={search} onChange={event => setSearch(event.target.value)} />
+          <button className="svc-cfg-btn" onClick={fetchSites} disabled={loading}>
+            <Icon name="refresh" size={15} className={loading ? 'spin' : ''} />{t('common.refresh')}
+          </button>
+        </div>
       </div>
 
-      {sites.length === 0 && !loading && (
-        <div className="sp-empty">{t('ssl.noSites')}</div>
+      {error && <div className="alert alert-error" role="alert">{t('common.failedToLoad', { error })}</div>}
+      {matchingSites.length === 0 && !loading && !error && (
+        <div className="sp-empty" role="status">{t(sites.length ? 'terminal.search.noResults' : 'ssl.noSites')}</div>
       )}
 
       <div className="sites-grid">
-        {sites.map(site => (
+        {matchingSites.map(site => (
           <div key={site.domain} className={`site-card ${site.ssl ? 'running' : ''}`}>
             <div className="site-card-header">
               <div className="site-domain">
+                <Icon name={site.ssl ? 'lock' : 'globe'} className="site-symbol" size={28} />
                 <span className="site-domain-text">{site.domain}</span>
                 {site.ssl ? (
                   <span className="site-ssl-badge">SSL</span>
                 ) : (
-                  <span className="site-ssl-badge" style={{ background: 'rgba(248, 139, 56, 0.1)', color: '#f0883e', border: '1px solid rgba(248, 139, 56, 0.3)' }}>{t('ssl.noSsl')}</span>
+                  <span className="site-ssl-badge missing">{t('ssl.noSsl')}</span>
                 )}
               </div>
             </div>
             <div className="site-card-body">
               <div className="site-info-row">
-                <span className="site-info-value mono site-root-link">{site.root}</span>
+                <span className="site-info-value mono" title={site.root}>{site.root}</span>
               </div>
             </div>
             {!site.ssl && (
