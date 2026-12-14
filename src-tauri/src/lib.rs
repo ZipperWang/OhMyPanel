@@ -7,6 +7,10 @@ mod ssh;
 mod tunnel;
 mod windows;
 mod commands;
+mod agent;
+mod mcp;
+#[cfg(desktop)]
+mod tray;
 
 use rusqlite::Connection as SqliteConn;
 use ssh::SshManager;
@@ -20,6 +24,13 @@ type DbPool = std::sync::Mutex<SqliteConn>;
 // ===== App Entry =====
 
 pub fn run() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--mcp")) {
+        if let Err(error) = mcp::run() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let db = db::init_db().expect("Failed to initialize database");
     let mut context = tauri::generate_context!();
     if cfg!(windows) {
@@ -64,6 +75,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            agent::agent_state, agent::agent_set_global, agent::agent_save_profile,
+            agent::agent_log, agent::agent_restore, agent::agent_install, agent::agent_changes,
             // SSH
             commands::ssh::ssh_connect, commands::ssh::ssh_input, commands::ssh::ssh_resize, commands::ssh::ssh_disconnect,
             commands::ssh::ssh_get_shell, commands::ssh::ssh_get_cwd, commands::ssh::ssh_list_dir, commands::ssh::ssh_stat_file, commands::ssh::ssh_read_file, commands::ssh::ssh_write_file,
@@ -159,6 +172,10 @@ pub fn run() {
             // 端口管理
             commands::port::port_list, commands::port::port_query, commands::port::port_kill,
         ])
-        .run(context)
-        .expect("error while running tauri application");
+        .build(context)
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            #[cfg(desktop)]
+            tray::handle_event(app, event);
+        });
 }

@@ -2,6 +2,7 @@ import type { SVGProps } from 'react'
 
 // ponytail：线性图标集（24px 网格，描边风格），路径参考 Lucide（ISC 许可）
 const PATHS = {
+  agent: <><path d="M10 4c1 6 2 7 8 8-6 1-7 2-8 8-1-6-2-7-8-8 6-1 7-2 8-8Z" /><path d="M19 2v6m-3-3h6M19 16v4m-2-2h4" /></>,
   dashboard: <><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /></>,
   terminal: <><rect x="3" y="3" width="18" height="18" rx="2.5" /><path d="m7 9 3 3-3 3" /><path d="M13 15h4" /></>,
   folder: <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />,

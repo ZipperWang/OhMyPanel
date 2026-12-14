@@ -9,6 +9,8 @@ import { DISCUSSIONS_URL, NAV_GROUPS, matchesConnection, supportsSection, type R
 export interface Connection {
   id: string
   name: string
+  description?: string
+  revision?: number
   host: string
   port: number
   username: string
@@ -33,6 +35,7 @@ interface SidebarProps {
   onNavigate: (section: PanelSection) => void
   theme: string
   onToggleTheme: () => void
+  onAgent: (id: string) => void
   collapsed: boolean
   onToggleCollapsed: () => void
   newConnectionRequestId?: number
@@ -120,7 +123,7 @@ function usePopover() {
 
 export default function Sidebar({
   connections, onConnectionsChanged, onSelect, onConnect, onCreateConnection, connectedIds, connectingIds, activeConfigId,
-  section, navEnabled, shell, onNavigate, theme, onToggleTheme, collapsed, onToggleCollapsed,
+  section, navEnabled, shell, onNavigate, theme, onToggleTheme, onAgent, collapsed, onToggleCollapsed,
   newConnectionRequestId = 0, editConnectionRequest, onNewConnectionRequestHandled, onEditConnectionRequestHandled,
 }: SidebarProps) {
   const { t, i18n } = useTranslation()
@@ -398,6 +401,9 @@ export default function Sidebar({
       </>}
 
       <div className="sb-footer">
+        <button className="ui-icon-btn sb-agent" onClick={() => onAgent('')} title={t('agent.title')} aria-label={t('agent.title')}>
+          <Icon name="agent" size={17} />{!navEnabled && <span>Agent</span>}
+        </button>
         <button className="ui-icon-btn sb-theme" onClick={onToggleTheme} title={theme === 'dark' ? t('settings.light') : t('settings.dark')} aria-label={t('settings.theme')} aria-pressed={theme === 'dark'}>
           <Icon key={theme} name={theme === 'dark' ? 'sun' : 'moon'} />
         </button>
@@ -436,6 +442,10 @@ export default function Sidebar({
           <button className="ui-menu-item" onClick={() => { toggleConnection(contextMenu.conn); setContextMenu(null); switcher.setOpen(false) }}>
             <Icon name="power" size={14} />
             <span>{statusOf(contextMenu.conn.id) === 'connected' ? t('common.disconnect') : t('common.connect')}</span>
+          </button>
+          <button className="ui-menu-item" onClick={() => { onAgent(contextMenu.conn.id); setContextMenu(null); switcher.setOpen(false) }}>
+            <Icon name="agent" size={14} />
+            <span>{t('agent.title')}</span>
           </button>
           <button className="ui-menu-item" onClick={() => void openEditor(contextMenu.conn)}>
             <Icon name="pencil" size={14} />

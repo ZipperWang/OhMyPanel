@@ -10,10 +10,12 @@ interface ServerHomeProps {
   connectedIds: string[]
   onConnect: (conn: Connection, section?: 'terminal' | 'files') => void
   onEdit: (conn: Connection) => void
+  onAgent: (id: string) => void
+  access: Record<string,string>
   onNew: () => void
 }
 
-export default function ServerHome({ connections, connectingIds, connectedIds, onConnect, onEdit, onNew }: ServerHomeProps) {
+export default function ServerHome({ connections, connectingIds, connectedIds, onConnect, onEdit, onNew, onAgent, access }: ServerHomeProps) {
   const { t } = useTranslation()
   const searchRef = useRef<HTMLInputElement>(null)
   const cards = useRef<HTMLDivElement>(null)
@@ -162,6 +164,8 @@ export default function ServerHome({ connections, connectingIds, connectedIds, o
           const connecting = !online && connectingIds.includes(conn.id)
           const favorite = favorites.has(conn.id)
           const name = conn.name || conn.host
+          const level = access[conn.id] || 'off'
+          const agentTitle = t('agent.title') + ' · ' + t('agent.' + level)
           const address = `${conn.username}@${conn.host}:${conn.port}`
           const copyResult = copy?.id === conn.id ? t(copy.failed ? 'home.copyFailed' : 'common.copied') : ''
           const auth = conn.auth_type === 'password' ? t('sidebar.password') : conn.auth_type === 'managed_key_password' ? t('sidebar.managedPassword') : 'SSH Key'
@@ -175,11 +179,15 @@ export default function ServerHome({ connections, connectingIds, connectedIds, o
                 <ServerAvatar name={name} size="lg" />
                 <div className="home-card-text">
                   <h2 className="home-card-name" dir="auto" title={name}>{name}</h2>
+                  {conn.description && <div className="home-purpose" dir="auto" title={conn.description}>{conn.description}</div>}
                   <span className="home-card-auth" title={auth}>
                     <Icon name={conn.auth_type === 'password' ? 'lock' : 'key'} size={13} />
                     <span>{auth}</span>
                   </span>
                 </div>
+                <button className="ui-icon-btn home-agent" data-access={level} title={agentTitle} aria-label={agentTitle} onClick={() => onAgent(conn.id)}>
+                  <Icon name="agent" size={17} />
+                </button>
                 <button className="ui-icon-btn home-star" aria-pressed={favorite}
                   title={t(favorite ? 'home.unpin' : 'home.pin')} aria-label={t(favorite ? 'home.unpin' : 'home.pin')}
                   onClick={() => {

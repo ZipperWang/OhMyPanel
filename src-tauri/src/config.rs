@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 pub struct Connection {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub revision: i64,
     pub host: String,
     pub port: u16,
     pub username: String,
@@ -28,11 +32,13 @@ impl ConfigManager {
         if let Some(password) = legacy {
             match crate::credentials::set_connection_password(&connection.id, &password) {
                 Ok(()) => {
-                    if let Err(error) = conn.execute(
+                    match conn.execute(
                         "UPDATE connections SET password = NULL WHERE id = ?1",
                         params![connection.id],
                     ) {
-                        log::warn!("Failed to clear migrated SSH password from SQLite: {}", error);
+                        Ok(1) => connection.revision += 1,
+                        Ok(_) => (),
+                        Err(error) => log::warn!("Failed to clear migrated SSH password from SQLite: {}", error),
                     }
                 }
                 Err(error) => log::warn!("Failed to migrate SSH password to secure storage: {}", error),
@@ -49,7 +55,7 @@ impl ConfigManager {
 
     pub fn get(conn: &SqliteConn, id: &str) -> Result<Option<Connection>, String> {
         let mut stmt = conn
-            .prepare("SELECT id, name, host, port, username, auth_type, key_path, password, remember_me FROM connections WHERE id = ?1")
+            .prepare("SELECT id, name, host, port, username, auth_type, key_path, password, remember_me, description, revision FROM connections WHERE id = ?1")
             .map_err(|e| format!("Prepare connection query failed: {}", e))?;
         let result = stmt.query_row(params![id], |row| {
             Ok(Connection {
@@ -62,6 +68,8 @@ impl ConfigManager {
                 key_path: row.get(6)?,
                 password: row.get(7)?,
                 remember_me: row.get::<_, Option<i64>>(8)?.map(|v| v == 1).unwrap_or(false),
+                description: row.get(9)?,
+                revision: row.get(10)?,
             })
         });
         match result {
@@ -76,7 +84,7 @@ impl ConfigManager {
 
     pub fn list(conn: &SqliteConn) -> Vec<Connection> {
         let mut stmt = conn
-            .prepare("SELECT id, name, host, port, username, auth_type, key_path, password, remember_me FROM connections ORDER BY name")
+            .prepare("SELECT id, name, host, port, username, auth_type, key_path, password, remember_me, description, revision FROM connections ORDER BY name")
             .expect("prepare connections list");
         let mut connections: Vec<Connection> = stmt.query_map([], |row| {
             Ok(Connection {
@@ -89,13 +97,15 @@ impl ConfigManager {
                 key_path: row.get(6)?,
                 password: row.get(7)?,
                 remember_me: row.get::<_, Option<i64>>(8)?.map(|v| v == 1).unwrap_or(false),
+                description: row.get(9)?,
+                revision: row.get(10)?,
             })
         })
         .expect("query connections")
         .filter_map(|r| r.ok())
         .collect();
         drop(stmt);
-        for connection in &mut connections {
+        for connection in connections.iter_mut().filter(|item| item.password.is_some()) {
             Self::hydrate_password(conn, connection);
         }
         connections
@@ -120,8 +130,12 @@ impl ConfigManager {
         }
 
         conn.execute(
-            "INSERT OR REPLACE INTO connections (id, name, host, port, username, auth_type, key_path, password, remember_me) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![c.id, c.name, c.host, c.port as i64, c.username, c.auth_type, c.key_path, Option::<String>::None, if c.remember_me { 1 } else { 0 }],
+            "INSERT INTO connections (id,name,host,port,username,auth_type,key_path,password,remember_me,description)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,NULL,?8,?9) ON CONFLICT(id) DO UPDATE SET
+             name=excluded.name,host=excluded.host,port=excluded.port,username=excluded.username,
+             auth_type=excluded.auth_type,key_path=excluded.key_path,password=NULL,
+             remember_me=excluded.remember_me,description=excluded.description",
+            params![c.id,c.name,c.host,c.port,c.username,c.auth_type,c.key_path,c.remember_me,c.description],
         ).map_err(|e| format!("Save connection failed: {}", e))?;
         Ok(())
     }
@@ -376,7 +390,7 @@ mod tests {
                 id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', host TEXT NOT NULL,
                 port INTEGER NOT NULL DEFAULT 22, username TEXT NOT NULL DEFAULT 'root',
                 auth_type TEXT NOT NULL DEFAULT 'password', key_path TEXT, password TEXT,
-                remember_me INTEGER DEFAULT 0
+                remember_me INTEGER DEFAULT 0, description TEXT NOT NULL DEFAULT '', revision INTEGER DEFAULT 1
             );
             CREATE TABLE favorites (path TEXT PRIMARY KEY, name TEXT NOT NULL);
             CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);"
@@ -390,7 +404,7 @@ mod tests {
     fn config_save_and_list() {
         let conn = test_conn();
         let c = Connection {
-            id: "1".into(), name: "My Server".into(), host: "1.2.3.4".into(),
+            id: "1".into(), name: "My Server".into(), host: "1.2.3.4".into(), description: "build".into(), revision: 0,
             port: 22, username: "root".into(), auth_type: "password".into(),
             key_path: None, password: Some("pass".into()), remember_me: false,
         };
@@ -399,13 +413,14 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].host, "1.2.3.4");
         assert_eq!(list[0].name, "My Server");
+        assert_eq!(list[0].description, "build");
     }
 
     #[test]
     fn config_delete() {
         let conn = test_conn();
         let c = Connection {
-            id: "1".into(), name: "S".into(), host: "1.2.3.4".into(),
+            id: "1".into(), name: "S".into(), host: "1.2.3.4".into(), description: "build".into(), revision: 0,
             port: 22, username: "root".into(), auth_type: "password".into(),
             key_path: None, password: None, remember_me: false,
         };
@@ -418,7 +433,7 @@ mod tests {
     fn config_remember_me_roundtrip() {
         let conn = test_conn();
         let c = Connection {
-            id: "1".into(), name: "S".into(), host: "1.2.3.4".into(),
+            id: "1".into(), name: "S".into(), host: "1.2.3.4".into(), description: "build".into(), revision: 0,
             port: 22, username: "root".into(), auth_type: "key".into(),
             key_path: Some("/root/.ssh/id_rsa".into()), password: None, remember_me: true,
         };
@@ -432,7 +447,7 @@ mod tests {
     fn managed_root_key_removes_saved_password() {
         let conn = test_conn();
         ConfigManager::save(&conn, &Connection {
-            id: "root-1".into(), name: "Root".into(), host: "host".into(),
+            id: "root-1".into(), name: "Root".into(), host: "host".into(), description: String::new(), revision: 0,
             port: 22, username: "root".into(), auth_type: "password".into(),
             key_path: None, password: Some("bootstrap".into()), remember_me: true,
         }).unwrap();
@@ -447,7 +462,7 @@ mod tests {
     fn managed_non_root_key_keeps_password() {
         let conn = test_conn();
         ConfigManager::save(&conn, &Connection {
-            id: "user-1".into(), name: "User".into(), host: "host".into(),
+            id: "user-1".into(), name: "User".into(), host: "host".into(), description: String::new(), revision: 0,
             port: 22, username: "deploy".into(), auth_type: "password".into(),
             key_path: None, password: Some("sudo-secret".into()), remember_me: true,
         }).unwrap();
@@ -462,7 +477,7 @@ mod tests {
     fn config_save_credentials() {
         let conn = test_conn();
         let c = Connection {
-            id: "1".into(), name: "S".into(), host: "1.2.3.4".into(),
+            id: "1".into(), name: "S".into(), host: "1.2.3.4".into(), description: "build".into(), revision: 0,
             port: 22, username: "root".into(), auth_type: "password".into(),
             key_path: None, password: None, remember_me: false,
         };

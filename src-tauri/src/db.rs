@@ -20,8 +20,11 @@ pub fn db_path() -> PathBuf {
 
 /// 初始化数据库，并在需要时创建数据表。
 pub fn init_db() -> Result<Mutex<SqliteConn>, String> {
-    let path = db_path();
-    let conn = SqliteConn::open(&path)
+    open_db(&db_path())
+}
+
+pub fn open_db(path: &std::path::Path) -> Result<Mutex<SqliteConn>, String> {
+    let mut conn = SqliteConn::open(path)
         .map_err(|e| format!("Failed to open SQLite DB: {}", e))?;
 
     // 启用 WAL 模式以提高并发能力
@@ -176,11 +179,44 @@ pub fn init_db() -> Result<Mutex<SqliteConn>, String> {
         let _ = conn.execute_batch("ALTER TABLE tunnels ADD COLUMN note TEXT NOT NULL DEFAULT '';");
     }
 
-    // 更新数据库结构版本号至最新值
-    conn.execute(
-        "INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_version', '5')",
-        [],
-    ).map_err(|e| format!("Failed to update schema_version: {}", e))?;
+    if schema_version < 6 {
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        for (column, definition) in [
+            ("description", "TEXT NOT NULL DEFAULT ''"),
+            ("agent_profile", "TEXT NOT NULL DEFAULT '{}'"),
+            ("revision", "INTEGER NOT NULL DEFAULT 1"),
+        ] {
+            let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('connections') WHERE name=?1)",
+                [column], |row| row.get(0)).map_err(|e| e.to_string())?;
+            if !exists {
+                tx.execute_batch(&format!("ALTER TABLE connections ADD COLUMN {column} {definition}"))
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        tx.execute_batch(
+            "INSERT OR IGNORE INTO settings(key,value) VALUES('agent_changes','0');
+             CREATE TRIGGER IF NOT EXISTS connection_revision AFTER UPDATE ON connections
+             WHEN NEW.revision=OLD.revision BEGIN
+                UPDATE connections SET revision=OLD.revision+1 WHERE id=NEW.id;
+                UPDATE settings SET value=value+1 WHERE key='agent_changes';
+             END;
+             CREATE TRIGGER IF NOT EXISTS agent_new_connection AFTER INSERT ON connections BEGIN
+                UPDATE settings SET value=value+1 WHERE key='agent_changes';
+             END;
+             CREATE TABLE IF NOT EXISTS agent_log (
+                seq INTEGER PRIMARY KEY, time INTEGER DEFAULT (unixepoch()), server_id TEXT NOT NULL,
+                action TEXT NOT NULL, success INTEGER NOT NULL, snapshot TEXT
+             );
+             CREATE INDEX IF NOT EXISTS agent_log_server ON agent_log(server_id,seq);
+             CREATE TRIGGER IF NOT EXISTS agent_delete_history AFTER DELETE ON connections BEGIN
+                UPDATE agent_log SET snapshot=NULL WHERE server_id=OLD.id;
+                UPDATE settings SET value=value+1 WHERE key='agent_changes';
+             END;
+             INSERT OR REPLACE INTO settings (key,value) VALUES ('schema_version','6');"
+        ).map_err(|e| format!("Failed to upgrade Agent storage: {e}"))?;
+        tx.commit().map_err(|e| e.to_string())?;
+    }
 
     Ok(Mutex::new(conn))
 }

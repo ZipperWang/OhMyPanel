@@ -170,6 +170,7 @@ pub struct ConnectInfo {
 #[derive(Clone)]
 pub struct SshSession {
     pub shell: RemoteShell,
+    terminal: bool,
     pub handle: Arc<Mutex<client::Handle<SshHandler>>>,
     pub input_tx: mpsc::Sender<Vec<u8>>,
     pub resize_tx: mpsc::Sender<(u32, u32)>,
@@ -394,7 +395,7 @@ impl SshManager {
     }
 
     // 网络操作；无需锁
-    pub async fn do_connect(
+    pub async fn do_connect<R: tauri::Runtime>(
         session_id: String,
         host: String,
         port: u16,
@@ -403,7 +404,7 @@ impl SshManager {
         password: Option<String>,
         key_path: Option<String>,
         trusted_host_key: Option<PublicKey>,
-        app_handle: AppHandle<impl tauri::Runtime>,
+        app_handle: impl Into<Option<AppHandle<R>>>,
         cols: u32,
         rows: u32,
     ) -> Result<SshSession, String> {
@@ -456,65 +457,68 @@ impl SshManager {
         )
         .await?;
 
-        let mut channel = sh
-            .channel_open_session()
-            .await
-            .map_err(|e| format!("Failed to open session: {}", e))?;
-        channel
-            .request_pty(true, "xterm-256color", cols, rows, 0, 0, &[])
-            .await
-            .map_err(|e| format!("PTY request failed: {}", e))?;
-        channel
-            .request_shell(true)
-            .await
-            .map_err(|e| format!("Shell request failed: {}", e))?;
-
         let (input_tx, mut input_rx) = mpsc::channel::<Vec<u8>>(256);
         let (resize_tx, mut resize_rx) = mpsc::channel::<(u32, u32)>(32);
-        let handle = Arc::new(Mutex::new(sh));
+        let app_handle = app_handle.into();
+        let terminal = app_handle.is_some();
         let retired = Arc::new(AtomicBool::new(false));
-        let inactive = retired.clone();
-        tokio::spawn(async move {
-            let mut decoder = encoding_rs::UTF_8.new_decoder_without_bom_handling();
-            let reason = loop {
-                tokio::select! {
-                    msg = channel.wait() => {
-                        match msg {
-                            Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, ext: 1 }) => {
-                                if inactive.load(Ordering::Relaxed) { return; }
-                                let mut text = String::with_capacity(decoder.max_utf8_buffer_length(data.len()).unwrap());
-                                let _ = decoder.decode_to_string(&data, &mut text, false);
-                                if !text.is_empty() {
-                                    let _ = app_handle.emit("ssh-output", serde_json::json!({
-                                        "sessionId": session_id, "data": text,
-                                    }));
-                                }
-                            }
-                            Some(ChannelMsg::Close) | Some(ChannelMsg::Eof) | None => break "Connection lost",
-                            _ => {}
-                        }
-                    }
-                    input = input_rx.recv() => {
-                        let Some(data) = input else { return };
-                        if channel.data(&mut Cursor::new(&data)).await.is_err() {
-                            break "Send failed";
-                        }
-                    }
-                    Some((cols, rows)) = resize_rx.recv() => {
-                        let _ = channel.window_change(cols, rows, 0, 0).await;
-                    }
-                }
-            };
-            if !inactive.load(Ordering::Relaxed) {
-                let _ = app_handle.emit("ssh-disconnected", serde_json::json!({
-                    "sessionId": session_id, "reason": reason,
-                }));
-                if let Some(tm) = app_handle.try_state::<Arc<tokio::sync::Mutex<TunnelManager>>>() {
-                    tm.lock().await.close_session_tunnels(&session_id).await;
-                }
-            }
-        });
+        if let Some(app_handle) = app_handle {
+            let mut channel = sh
+                .channel_open_session()
+                .await
+                .map_err(|e| format!("Failed to open session: {}", e))?;
+            channel
+                .request_pty(true, "xterm-256color", cols, rows, 0, 0, &[])
+                .await
+                .map_err(|e| format!("PTY request failed: {}", e))?;
+            channel
+                .request_shell(true)
+                .await
+                .map_err(|e| format!("Shell request failed: {}", e))?;
 
+            let inactive = retired.clone();
+            tokio::spawn(async move {
+                let mut decoder = encoding_rs::UTF_8.new_decoder_without_bom_handling();
+                let reason = loop {
+                    tokio::select! {
+                        msg = channel.wait() => {
+                            match msg {
+                                Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, ext: 1 }) => {
+                                    if inactive.load(Ordering::Relaxed) { return; }
+                                    let mut text = String::with_capacity(decoder.max_utf8_buffer_length(data.len()).unwrap());
+                                    let _ = decoder.decode_to_string(&data, &mut text, false);
+                                    if !text.is_empty() {
+                                        let _ = app_handle.emit("ssh-output", serde_json::json!({
+                                            "sessionId": session_id, "data": text,
+                                        }));
+                                    }
+                                }
+                                Some(ChannelMsg::Close) | Some(ChannelMsg::Eof) | None => break "Connection lost",
+                                _ => {}
+                            }
+                        }
+                        input = input_rx.recv() => {
+                            let Some(data) = input else { return };
+                            if channel.data(&mut Cursor::new(&data)).await.is_err() {
+                                break "Send failed";
+                            }
+                        }
+                        Some((cols, rows)) = resize_rx.recv() => {
+                            let _ = channel.window_change(cols, rows, 0, 0).await;
+                        }
+                    }
+                };
+                if !inactive.load(Ordering::Relaxed) {
+                    let _ = app_handle.emit("ssh-disconnected", serde_json::json!({
+                        "sessionId": session_id, "reason": reason,
+                    }));
+                    if let Some(tm) = app_handle.try_state::<Arc<tokio::sync::Mutex<TunnelManager>>>() {
+                        tm.lock().await.close_session_tunnels(&session_id).await;
+                    }
+                }
+            });
+        }
+        let handle = Arc::new(Mutex::new(sh));
         let connect_info = ConnectInfo {
             connection_id,
             host: host.clone(),
@@ -529,6 +533,7 @@ impl SshManager {
 
         let mut session = SshSession {
             shell: RemoteShell::Posix,
+            terminal,
             handle,
             input_tx,
             resize_tx,
@@ -547,7 +552,7 @@ impl SshManager {
                 session.shell = RemoteShell::PowerShell;
             }
         }
-        if session.input_tx.is_closed() {
+        if terminal && session.input_tx.is_closed() {
             return Err("SSH shell closed during connection".into());
         }
         Ok(session)
@@ -928,7 +933,7 @@ pub async fn session_download_to_local(session: &SshSession, remote_path: &str, 
 // ===== Free functions for session-level operations (no manager lock required) =====
 
 pub async fn session_open_channel(session: &SshSession) -> Result<russh::Channel<client::Msg>, String> {
-    if session.retired.load(Ordering::Relaxed) || session.input_tx.is_closed() {
+    if session.retired.load(Ordering::Relaxed) || (session.terminal && session.input_tx.is_closed()) {
         return Err("SSH session disconnected".into());
     }
     tokio::time::timeout(std::time::Duration::from_secs(15), async {
@@ -968,10 +973,16 @@ pub async fn session_exec_with_input(
             msg = channel.wait() => {
                 match msg {
                     Some(ChannelMsg::Data { data }) => {
+                        if !session.terminal && stdout.len()+stderr.len()+data.len()>4*1024*1024 {
+                            return Err("Agent command output exceeds 4 MiB".into());
+                        }
                         stdout.extend_from_slice(&data);
                     }
                     Some(ChannelMsg::ExtendedData { data, ext }) => {
                         if ext == 1 {
+                            if !session.terminal && stdout.len()+stderr.len()+data.len()>4*1024*1024 {
+                                return Err("Agent command output exceeds 4 MiB".into());
+                            }
                             stderr.extend_from_slice(&data);
                         }
                     }

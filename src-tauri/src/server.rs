@@ -7434,7 +7434,12 @@ pub async fn docker_container_action(
         return Err(format!("Invalid action: {}", action));
     }
 
-    let safe_id = container_id.chars().filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_').collect::<String>();
+    if !container_id.starts_with(|c: char| c.is_ascii_alphanumeric())
+        || !container_id.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+    {
+        return Err("Invalid Docker container ID or name".into());
+    }
+    let safe_id = container_id;
     let cmd = format!("docker {} {}", action, safe_id);
     let (stdout, stderr, code) = crate::ssh::session_exec_with_output(session, &cmd, 30).await?;
     // ponytail：exit_code 为 -1 表示未收到 ExitStatus（russh 的行为）

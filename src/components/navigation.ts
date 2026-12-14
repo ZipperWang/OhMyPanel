@@ -69,8 +69,8 @@ export const NAV_GROUPS: NavGroup[] = [
 
 const NAV_KEYS = new Set<string>(NAV_GROUPS.flatMap(group => group.items.map(item => item.key)))
 
-export function matchesConnection(item: { name: string; username: string; host: string; port: number }, query: string) {
-  return !query || `${item.name} ${item.username}@${item.host}:${item.port}`.toLocaleLowerCase().includes(query)
+export function matchesConnection(item: { name: string; username: string; host: string; port: number; description?: string }, query: string) {
+  return !query || `${item.name} ${item.username}@${item.host}:${item.port} ${item.description ?? ''}`.toLocaleLowerCase().includes(query)
 }
 
 export const isPanelSection = (section: string): section is PanelSection => NAV_KEYS.has(section)

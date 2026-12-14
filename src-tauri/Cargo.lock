@@ -3360,7 +3360,7 @@ dependencies = [
 
 [[package]]
 name = "ohmypanel"
-version = "1.0.28"
+version = "2.0.0"
 dependencies = [
  "base64 0.22.1",
  "dirs 5.0.1",
@@ -3370,6 +3370,7 @@ dependencies = [
  "log",
  "open",
  "rand 0.10.5",
+ "rfd",
  "rusqlite",
  "russh",
  "russh-sftp",
@@ -3384,6 +3385,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "tokio",
+ "toml_edit",
  "uuid",
 ]
 
@@ -5787,6 +5789,7 @@ dependencies = [
  "indexmap 2.15.0",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 

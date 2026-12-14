@@ -28,8 +28,15 @@ pub fn config_list(db: tauri::State<'_, DbPool>) -> Vec<Connection> {
 
 #[tauri::command]
 pub fn config_save(db: tauri::State<'_, DbPool>, connection: Connection) -> Result<(), String> {
-    let conn = db.lock().unwrap();
-    ConfigManager::save(&conn, &connection)
+    let mut conn = db.lock().unwrap();
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+    let revision: i64 = tx.query_row("SELECT COALESCE((SELECT revision FROM connections WHERE id=?1),0)",
+        [&connection.id], |row| row.get(0)).map_err(|e| e.to_string())?;
+    if revision != connection.revision {
+        return Err("Connection changed. Reload it before saving.".into());
+    }
+    ConfigManager::save(&tx, &connection)?;
+    tx.commit().map_err(|e| e.to_string())
 }
 
 #[tauri::command]

@@ -1,220 +1,102 @@
-# OhMyPanel
+# OhMyPanel 2.0
 
-<p align="center"><img src="public/app-icon.png" alt="OhMyPanel Logo" width="128" height="128"></p>
+[Download](https://github.com/ZipperWang/OhMyPanel/releases/latest) · [Release notes](CHANGELOG.md) · [简体中文](README.zh-CN.md) · [Report an issue](https://github.com/ZipperWang/OhMyPanel/issues)
 
-<p align="center">
-  <a href="https://github.com/ZipperWang/OhMyPanel/stargazers"><img src="https://img.shields.io/github/stars/ZipperWang/OhMyPanel?style=flat-square" alt="Stars"></a>
-  <a href="https://github.com/ZipperWang/OhMyPanel/releases"><img src="https://img.shields.io/github/v/release/ZipperWang/OhMyPanel?style=flat-square" alt="Release"></a>
-  <a href="https://github.com/ZipperWang/OhMyPanel/releases"><img src="https://img.shields.io/github/downloads/ZipperWang/OhMyPanel/total?style=flat-square" alt="Downloads"></a>
-  <a href="https://github.com/ZipperWang/OhMyPanel/blob/main/LICENSE"><img src="https://img.shields.io/github/license/ZipperWang/OhMyPanel?style=flat-square" alt="License"></a>
-  <a href="https://linux.do"><img src="https://img.shields.io/badge/Linux%20DO-Community-30363D?style=flat-square&logo=linux" alt="Linux DO"></a>
-</p>
+OhMyPanel is an open-source desktop SSH client. Open a terminal, edit a remote file and watch resource usage in the same window. If you already have SSH access, you can get started without installing a control panel or opening another port on the server.
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Tauri-2.x-FFC131?style=flat-square&logo=tauri" alt="Tauri">
-  <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react" alt="React">
-  <img src="https://img.shields.io/badge/TypeScript-6.0-3178C6?style=flat-square&logo=typescript" alt="TypeScript">
-  <img src="https://img.shields.io/badge/Rust-stable-DEA584?style=flat-square&logo=rust" alt="Rust">
-  <img src="https://img.shields.io/badge/Vite-8-646CFF?style=flat-square&logo=vite" alt="Vite">
-  <img src="https://img.shields.io/badge/Server-Ubuntu%20%7C%20Debian-E95420?style=flat-square&logo=ubuntu" alt="Server">
-</p>
+**New in 2.0** — Codex, Claude Code and Cursor can use your saved connections through a local MCP server. You can let an agent deploy to staging, give it read-only access to production metrics and keep your backup server private.
 
-[中文文档](README.zh-CN.md) | [ Download](https://github.com/ZipperWang/OhMyPanel/releases)
+![OhMyPanel home screen with separate connections for production, staging and backups](.github/images/home-en.jpg)
 
-OhMyPanel is an open-source desktop client for Linux and Windows OpenSSH servers. It uses SSH and SFTP with your account's permissions. The client needs no separate panel service or management port. Operations such as installing software, changing a firewall or managing services affect the remote system.
+## Connect to your first server
 
-## Quick start
+Choose a [download](https://github.com/ZipperWang/OhMyPanel/releases/latest) for the computer running OhMyPanel.
 
-1. Choose the installer for your desktop from the [latest release](https://github.com/ZipperWang/OhMyPanel/releases/latest).
-2. Add a connection with the host, port, username and authentication method. Verify the SSH host fingerprint through an independent channel on first use. After a successful password login on Linux, the client attempts to provision an app-managed SSH key for that account.
-3. Choose Terminal or Files on a server card to open that workspace directly, or click Connect to return to the last panel you used. Each session keeps its own panel, terminal output and upload queue.
+| Desktop | Package |
+| --- | --- |
+| Windows 10 or 11, x64 | EXE or MSI |
+| macOS | aarch64 DMG for Apple silicon, x64 DMG for Intel |
+| Linux, x64 | AppImage, DEB or RPM |
 
-| Desktop platform | Installers |
-|---|---|
-| Windows 10 / 11 x64 | EXE or MSI |
-| macOS Intel / Apple Silicon | x64 or aarch64 DMG |
-| Linux x64 | AppImage, DEB or RPM |
+1. Select **New Connection**. Enter the host, port and username, then choose a password or SSH key. Give the connection a name and a purpose. For example, name it `shop-stage` and enter “Storefront · Staging” as the purpose.
+2. On first connection, verify the SSH host fingerprint through an independent channel such as the server console. After a successful password login on Linux, OhMyPanel attempts to set up an app-managed SSH key.
+3. Select **Terminal** or **Files** on the server card. If you forget the hostname later, press `Ctrl+F` and search for “staging”.
 
-The `SHA256SUMS` file lists the SHA-256 checksums for each release. The updater verifies packages using the public key bundled with the app. See the [changelog](CHANGELOG.md).
+## Ask an agent to check disk space
 
-## Working with sessions
+> Use OhMyPanel to find the staging server for the storefront. How much free space is left on each partition? Don't change anything.
 
-| Action | Control |
-|---|---|
-| Return to saved servers | Click the server icon at the left of the tab bar. Open sessions stay in the background |
-| Find a server | Star a server to pin it, or select Connected. Press `Ctrl+F` to search by name, username or address, then use the up and down arrows and Enter |
-| Search terminal output | Click the magnifying glass in the tab bar or press `Ctrl+Shift+F` |
-| Browse remote files | Click a folder in the path to return to it. Press `Ctrl+L` to edit the path or `Ctrl+F` to filter the current folder. In list view, click the name, size or modified time column to sort |
-| Inspect past samples | In Monitor, hover over the chart or focus it and use the arrow keys to inspect time and usage |
-| Open another terminal on the same server | Click `＋` or press `Ctrl+Shift+T` |
-| Switch sessions | `Ctrl+Tab`, `Ctrl+Shift+Tab` or `Ctrl+PageUp / PageDown` |
-| Find sessions by name, username or host | `Ctrl+Shift+K`, then arrow keys and Enter |
-| Rename a tab | Double-click or right-click the tab. Enter applies the name, Esc cancels, and a blank name restores the default |
-| Go directly to a shell | Click the terminal icon on a tab displaying another panel |
-| Close the current terminal | `Ctrl+Shift+W` or middle-click its tab. The previously used session becomes active |
+Agent access is off by default. For this request, you can share just three fields on one server.
 
-## 📥 Download
+1. Make sure the staging connection has saved credentials. Open **Agent** at the top right of the home screen and choose **Per server**.
+2. Select `shop-stage` and choose **View only**. Under **Visible information**, select only **Name**, **Purpose** and **Hardware**. Disk capacity is included in Hardware. Click **Save**.
+3. Go back to Agent settings, select **Configure** next to Codex, Claude Code or Cursor, then restart that client. For other local MCP clients, select **Copy MCP configuration**.
+4. Send the prompt above. OhMyPanel handles SSH authentication, so you can keep passwords and private keys out of the conversation.
 
-| Platform | Download |
-|----------|----------|
-| Windows  | [Download for Windows](https://github.com/ZipperWang/OhMyPanel/releases) |
-| macOS    | [Download for macOS](https://github.com/ZipperWang/OhMyPanel/releases) |
-| Linux    | [Download for Linux](https://github.com/ZipperWang/OhMyPanel/releases) |
+<details>
+<summary>See the permissions used in this example</summary>
 
-<p align="center">
-  <a href="https://github.com/ZipperWang/OhMyPanel/releases">
-    <img src="https://img.shields.io/badge/Download-Latest%20Version-2da44e?style=for-the-badge&logo=github" alt="Download Latest">
-  </a>
-</p>
+![Staging connection with only Name, Purpose and Hardware selected](.github/images/agent-en.jpg)
 
-## 🖥️ Supported Servers
+</details>
 
-- **Ubuntu / Debian** support Linux management features including LNMP, package repositories, firewall rules and BBR.
-- **Windows OpenSSH** supports the SSH terminal and tunnels, SFTP file management across drive letters, system and process metrics, GPU monitoring and listening ports. The Windows services panel lets you search services, inspect startup types, and start, stop or restart a service. Tested on Windows 11 Pro with Windows PowerShell 5.1.
+### Give an agent more responsibility
 
-##  Preview
+- **Restart a container.** Choose Custom and enable Docker under both visible information and remote actions. You can require confirmation or set an expiry time.
+- **Keep deployment notes.** Store paths, startup commands and maintenance details in Markdown. Allow an agent to read and edit the notes so it can append a deployment record for the next authorized client. Keep passwords and tokens out of the notes.
+- **Run shell commands.** Full control gives the agent the privileges of the SSH account. Shell commands may reveal remote information that you hid from the connection summary.
 
-<p align="center">
-  <img src="public/img/01.png" alt="Preview 1" width="800">
-</p>
+> **Permissions apply per server.** Local processes that can start OhMyPanel under the same OS user share these permissions. Global **Full access** allows SSH operations on every included server and lets agents add, edit and delete connections without individual prompts. You can choose whether to include future connections.
 
-<p align="center">
-  <img src="public/img/02.png" alt="Preview 2" width="800">
-</p>
+Switching back to **Per server** restores the individual settings. With MCP enabled, closing the window sends OhMyPanel to the system tray. **Choose Disable all to stop agent access.** Quitting the desktop app keeps the saved permissions. Remote tasks already in progress may continue.
 
-<p align="center">
-  <img src="public/img/03.png" alt="Preview 3" width="800">
-</p>
+<details>
+<summary>MCP tools, history and credentials</summary>
 
-## ⚡ Features
+Clients launch `ohmypanel --mcp` on demand and call 20 tools over standard input and output. Use `list_servers` to discover authorized connections and `get_server` to inspect available actions. Supply the current `revision` when updating a connection, appending notes or deleting it to avoid overwriting a concurrent change.
 
-### 🔌 Connection & Terminal
-- 🔑 SSH password / key authentication with credential storage
-- ️ Full-featured xterm.js terminal with clipboard, web links, and search
--  Auto-reconnect on connection loss
-- 🖥️ Multi-server quick switch — one-click switching in sidebar with independent session states
--  Multi-server concurrent management — each session operates independently without blocking others
+The activity log keeps up to 5,000 entries. When history is enabled, you can restore a previous name, purpose, tags and notes. Changing the SSH destination clears the previous credentials. Deleting a connection through MCP removes its saved credentials and current managed private key from this computer. Revoke the public key on the server separately.
 
-###  File Management
-- 🌐 Remote file browser with drag-and-drop upload/download
--  Chunked upload for large files with progress tracking
-- ️ Compress / extract archives (zip, tar.gz)
-- 🔐 File permission management (chmod)
-- 📋 Batch file operations (copy, move, delete, rename)
-- ⭐ Favorites for quick access
--  Directory caching for faster navigation
+</details>
 
-### 🏗️ LNMP Stack Management
--  One-click Nginx, MySQL/MariaDB, PHP-FPM installation with version selection
-- ️ Service start / stop / restart / reload controls
--  Real-time status monitoring
-- 🔀 PHP multi-version management and switching
+## Everyday tasks
 
-### 🌐 Site Management
-- 🏠 Nginx virtual host creation and configuration
-- 🔒 Let's Encrypt SSL certificate management
-- 🔁 Reverse proxy setup with WebSocket support
-- ️ Hotlink protection configuration
--  PHP version switching per site
-- 📝 Rewrite rules management
-- ️ Site enable / disable / delete
+| Task | How |
+| --- | --- |
+| Watch a log while editing a configuration file | Press `Ctrl+Shift+T` for a second session on the same host. Switch with `Ctrl+Tab` and search terminal output with `Ctrl+Shift+F` |
+| Find another server | Press `Ctrl+Shift+K` and search by name, purpose, username or address. Open sessions stay active when you return home |
+| Edit a remote file | In Files, press `Ctrl+L` to enter a path. Edit text in place or drag in a file to upload it |
+| Investigate resource usage | Open Monitor for CPU, memory, disk, network and process data. Move along a chart to inspect past samples |
 
-### ️ Database Management
-- 📊 MySQL/MariaDB database CRUD operations
-- 👥 User permission management (localhost / any host / specific IP)
--  Database backup and restore (zip format)
--  SQL file import from editor or backup
--  Root password management
-- 📝 Database remarks for team documentation
+On Ubuntu and Debian, you can also manage Docker, Nginx sites, certificates, PHP, MySQL/MariaDB, Redis, packages and firewall rules. On Windows OpenSSH hosts, you can browse drives, inspect ports, control Windows services and use SSH tunnels.
 
-### ⚡ Redis Management
-- 🔍 Key browsing with SCAN-based pagination
--  Key CRUD operations with TTL support
-- 🗂️ Multi-database (DB0–DB15) switching
-- 🧹 Database flush with confirmation
--  Backup and restore
+## Run from source
 
-### 🐳 Docker Management
-- 🔄 Container lifecycle management (start, stop, restart, remove)
-- 📦 Image management (pull, remove, run)
-- 📋 Container logs viewer
-- 🔗 Docker mirror source configuration
--  One-click Docker installation with multiple mirror options
-
-### 🖧 System & Network
-- 📊 Real-time CPU, memory, disk, and network monitoring
-- 📋 Process list with resource usage
-- ️ Firewall rule management (ufw / firewalld / iptables)
-- 🚀 BBR TCP congestion control
-- 🖥️ System information dashboard
-- ⏱️ Server uptime tracking
-
-### 📦 Software Repository
--  Package manager integration (apt)
-- 🔗 Custom software source management
-- 🔄 Software install / uninstall / update
-- 🔍 Available PHP version browsing
-
-### ⚙️ Server Settings
--  SSH authentication mode (password / key) management
--  SSH key generation (RSA, Ed25519, ECDSA) and deployment
-- 🔄 Server reboot (normal / force)
-- 🗂️ File cache management
-
-### 🌍 Internationalization
-- 🌐 English, Simplified and Traditional Chinese, Japanese, Korean, German, French, Portuguese, Russian and Arabic
-- 💾 Language preference persisted locally
--  In-app language switcher
-
-## ️ Tech Stack
-
-| Layer | Technology |
-|-------|-----------|
-| Desktop Framework | Tauri 2.x |
-| Frontend | React 19 + TypeScript |
-| Build Tool | Vite 8 |
-| Terminal | xterm.js 6 |
-| SSH Client | russh (Rust) |
-| SFTP | russh-sftp (Rust) |
-| Storage | SQLite (rusqlite) |
-| i18n | react-i18next |
-
-## 🚀 Development
-
-### 📋 Prerequisites
-- [Node.js](https://nodejs.org/) (CI uses Node.js 24)
-- [Rust](https://www.rust-lang.org/tools/install) 1.94+
-- System dependencies required by [Tauri](https://v2.tauri.app/start/prerequisites/)
-
-### 🏃 Setup
+Install [Node.js 24](https://nodejs.org/), [Rust 1.94 or later](https://www.rust-lang.org/tools/install) and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). Run these commands from the repository root.
 
 ```bash
-# Install dependencies
 npm ci
-
-# Start development server
 npm run tauri dev
-
-# Build for production
-npm run tauri build
 ```
 
-### Local checks
+<details>
+<summary>Test and build</summary>
 
 ```bash
 npm test
 npm run build
 cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets
+npm run tauri build -- --no-bundle
 ```
 
-GitHub CI also runs an isolated SSH/SFTP server on loopback with Python 3.12 and AsyncSSH. To include the same tests locally, install [uv](https://docs.astral.sh/uv/) and run the following command.
+With [uv](https://docs.astral.sh/uv/) installed, the following command also runs the loopback tests against a temporary local SSH/SFTP server.
 
 ```bash
 uv run --isolated --with asyncssh==2.24.2 cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets -- --include-ignored
 ```
 
-##  License
+Each release includes `SHA256SUMS` for manual verification. The in-app updater verifies package signatures.
 
-OhMyPanel is an independent fork of [LeePanel](https://github.com/gna1280072/LeePanel). The original copyright and permission notice are preserved in accordance with the MIT License.
+</details>
 
-MIT License. See [LICENSE](LICENSE) for details.
+OhMyPanel is an independent fork of [LeePanel](https://github.com/gna1280072/LeePanel). It retains the original copyright notice under the [MIT license](LICENSE).

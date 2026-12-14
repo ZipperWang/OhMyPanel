@@ -1,220 +1,102 @@
-# OhMyPanel
+# OhMyPanel 2.0
 
-<p align="center"><img src="public/app-icon.png" alt="OhMyPanel Logo" width="128" height="128"></p>
+[下载最新版](https://github.com/ZipperWang/OhMyPanel/releases/latest) · [更新记录](CHANGELOG.md) · [English](README.md) · [反馈问题](https://github.com/ZipperWang/OhMyPanel/issues)
 
-<p align="center">
-  <a href="https://github.com/ZipperWang/OhMyPanel/stargazers"><img src="https://img.shields.io/github/stars/ZipperWang/OhMyPanel?style=flat-square" alt="Stars"></a>
-  <a href="https://github.com/ZipperWang/OhMyPanel/releases"><img src="https://img.shields.io/github/v/release/ZipperWang/OhMyPanel?style=flat-square" alt="Release"></a>
-  <a href="https://github.com/ZipperWang/OhMyPanel/releases"><img src="https://img.shields.io/github/downloads/ZipperWang/OhMyPanel/total?style=flat-square" alt="Downloads"></a>
-  <a href="https://github.com/ZipperWang/OhMyPanel/blob/main/LICENSE"><img src="https://img.shields.io/github/license/ZipperWang/OhMyPanel?style=flat-square" alt="License"></a>
-  <a href="https://linux.do"><img src="https://img.shields.io/badge/Linux%20DO-%E7%A4%BE%E5%8C%BA-30363D?style=flat-square&logo=linux" alt="Linux DO"></a>
-</p>
+OhMyPanel 是一款开源的桌面 SSH 客户端。你可以在同一个窗口里切换服务器、开终端、改文件、看监控。只要能通过 SSH 登录，就可以开始使用，无需在服务器上安装面板或额外开放端口。
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Tauri-2.x-FFC131?style=flat-square&logo=tauri" alt="Tauri">
-  <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react" alt="React">
-  <img src="https://img.shields.io/badge/TypeScript-6.0-3178C6?style=flat-square&logo=typescript" alt="TypeScript">
-  <img src="https://img.shields.io/badge/Rust-stable-DEA584?style=flat-square&logo=rust" alt="Rust">
-  <img src="https://img.shields.io/badge/Vite-8-646CFF?style=flat-square&logo=vite" alt="Vite">
-  <img src="https://img.shields.io/badge/Server-Ubuntu%20%7C%20Debian-E95420?style=flat-square&logo=ubuntu" alt="Server">
-</p>
+**2.0 新增了本机 Agent 接入。** Codex、Claude Code 和 Cursor 可以使用你保存的 SSH 连接。比如，让 Agent 在测试站部署应用，在生产站只看运行状态，备份机则完全不开放。
 
-[English](README.md) | [📥 下载软件](https://github.com/ZipperWang/OhMyPanel/releases)
+![OhMyPanel 服务器首页。三张卡片分别是商城生产站、测试站和备份机](.github/images/home-zh.jpg)
 
-OhMyPanel 是一款开源桌面客户端，用 SSH 和 SFTP 管理 Linux 及 Windows OpenSSH 服务器。无需额外部署面板服务或开放面板端口。管理操作使用登录账户的权限，防火墙、软件安装和服务控制等操作会修改远端配置。
+## 连接第一台服务器
 
-## 快速开始
+从[发布页](https://github.com/ZipperWang/OhMyPanel/releases/latest)选择适合**你这台电脑**的安装包。
 
-1. 从[最新发布](https://github.com/ZipperWang/OhMyPanel/releases/latest)下载对应平台的安装包。
-2. 新建连接并填写主机、端口、用户名和认证方式。首次连接时请通过独立渠道核对 SSH 主机指纹。Linux 密码登录成功后，客户端会尝试为该账户配置应用管理的 SSH 密钥。
-3. 在服务器卡片上选择「终端」或「文件」直接进入工作区，也可以点击「连接」回到上次使用的页面。每个标签独立保留所在页面、终端内容和上传队列。
-
-| 桌面平台 | 发布的安装包 |
-|---|---|
+| 桌面系统 | 安装包 |
+| --- | --- |
 | Windows 10 / 11 x64 | EXE 或 MSI |
-| macOS Intel / Apple Silicon | 对应 x64 或 aarch64 的 DMG |
+| macOS | Apple 芯片选 aarch64 DMG，Intel 选 x64 DMG |
 | Linux x64 | AppImage、DEB 或 RPM |
 
-每个版本的 `SHA256SUMS` 列出安装包的 SHA-256 校验值。自动更新包使用应用内置公钥验证签名。详见[版本说明](CHANGELOG.md)。
+1. 打开 **新建连接**，填写地址、端口和用户名，选密码或 SSH 密钥。给连接起个名字，再写一句用途，比如给 `shop-stage` 填上「商城测试站」。
+2. 首次连接时，通过服务器控制台等独立渠道核对 SSH 主机指纹。Linux 上使用密码登录成功后，OhMyPanel 会尝试配置托管密钥。
+3. 点击卡片上的 **终端** 或 **文件**。下次忘了主机名，按 `Ctrl+F` 搜「测试站」也能找到它。
 
-## 多会话操作
+## 让 Agent 查一次磁盘余量
 
-| 操作 | 方式 |
-|---|---|
-| 返回服务器列表 | 点击标签栏最左侧的服务器图标。已打开的会话会留在后台 |
-| 快速找到常用服务器 | 点击星标置顶，或切换到「已连接」。在首页按 `Ctrl+F`，输入名称、用户名或地址，用上下键选择并回车打开 |
-| 搜索终端输出 | 点击标签栏的放大镜，或按 `Ctrl+Shift+F` |
-| 浏览远程文件 | 点击路径中的目录直接返回该层。按 `Ctrl+L` 编辑路径，按 `Ctrl+F` 筛选当前目录。切换到列表视图后，点击名称、大小或修改时间排序 |
-| 查看历史采样 | 在监控页将鼠标移到曲线上，或聚焦图表后用左右键查看采样时间和用量 |
-| 同一服务器再开一个终端 | 点击标签旁的 `＋` 或按 `Ctrl+Shift+T` |
-| 切换会话 | `Ctrl+Tab`、`Ctrl+Shift+Tab` 或 `Ctrl+PageUp / PageDown` |
-| 按名称、用户名或地址搜索 | `Ctrl+Shift+K`，用方向键选择，回车打开 |
-| 改标签名 | 双击或右键标签，回车确认，Esc 取消。清空名称可恢复默认名 |
-| 直接回到终端 | 点击非终端标签右侧的终端图标 |
-| 关闭当前终端 | `Ctrl+Shift+W` 或鼠标中键点击标签。关闭后返回上次使用的会话 |
+> 用 OhMyPanel 找到商城测试站，告诉我每个分区还剩多少空间。只查询，不修改。
 
-## 📥 下载软件
+要让 Agent 完成这件事，只需开放一台服务器的三项信息。第一次使用时，所有连接都对 Agent 隐藏。
 
-| 平台 | 下载 |
-|------|------|
-| Windows | [下载 Windows 版](https://github.com/ZipperWang/OhMyPanel/releases) |
-| macOS | [下载 macOS 版](https://github.com/ZipperWang/OhMyPanel/releases) |
-| Linux | [下载 Linux 版](https://github.com/ZipperWang/OhMyPanel/releases) |
+1. 确认测试站已保存登录凭据。打开首页右上角的 **Agent**，选择 **独立配置**。
+2. 选中 `shop-stage`，把权限设为 **仅查看**。在「可见信息」中只勾选「名称」「用途描述」和「硬件配置」，点击 **保存**。磁盘容量包含在硬件配置里。
+3. 返回 Agent 设置，在 Codex、Claude Code 或 Cursor 旁点击 **一键配置**，重启对应客户端。其他支持本地 MCP 的客户端可以使用 **复制 MCP 配置**。
+4. 在客户端里发送上面那句话。OhMyPanel 负责 SSH 登录，你不用把密码或私钥贴进对话。
 
-<p align="center">
-  <a href="https://github.com/ZipperWang/OhMyPanel/releases">
-    <img src="https://img.shields.io/badge/下载-最新版本-2da44e?style=for-the-badge&logo=github" alt="下载最新版">
-  </a>
-</p>
+<details>
+<summary>查看测试站的权限设置示例</summary>
 
-## 🖥️ 支持的服务器
+![测试站处于仅查看模式，只勾选名称、用途描述和硬件配置](.github/images/agent-zh.jpg)
 
-- **Ubuntu / Debian** 支持 LNMP、软件仓库、防火墙及 BBR 等 Linux 管理功能。
-- **Windows OpenSSH** 支持 SSH 终端与隧道、按盘符浏览的 SFTP 文件管理、系统与进程监控、显卡监控和端口查询。Windows 服务面板可搜索服务、查看启动类型，以及启动、停止和重启服务。已在 Windows 11 专业版、Windows PowerShell 5.1 上验证。
+</details>
 
-##  界面预览
+### 想让 Agent 做更多事？
 
-<p align="center">
-  <img src="public/img/01.png" alt="Preview 1" width="800">
-</p>
+- 要让 Agent **重启容器**，选「自定义」，开放 Docker 容器信息和 Docker 操作。需要你在场时，可以勾选「操作前确认」或设置授权到期时间。
+- 要让 Agent **记录部署过程**，把服务目录、启动方式和注意事项写进 Markdown 运维说明。允许 Agent 查看和修改运维说明后，它就能在部署完成后追加记录，另一个获授权的客户端也能读到。请勿在说明中填写密码或令牌。
+- 要让 Agent **运行任意命令**，可选「完整控制」。这会授予 SSH 账户的全部权限。即使隐藏了某些信息，Shell 仍可能读到远端数据。
 
-<p align="center">
-  <img src="public/img/02.png" alt="Preview 2" width="800">
-</p>
+> **注意**　授权按服务器生效。同一系统用户下能启动 OhMyPanel 的本机进程共享这套权限。「全部开放」允许无需逐次确认就操作所有纳入范围的服务器，以及新增、修改和删除连接。可单独选择是否包含未来新增的连接。
 
-<p align="center">
-  <img src="public/img/03.png" alt="Preview 3" width="800">
-</p>
+切回「独立配置」会恢复各台服务器原来的设置。启用 MCP 后，点击窗口的 × 会收至系统托盘。**要停止 Agent 访问，请选择「全部关闭」**。退出桌面程序不会撤销授权，已经启动的远程任务也可能继续运行。
 
-## ⚡ 功能特性
+<details>
+<summary>MCP 工具、历史记录和凭据</summary>
 
-### 🔌 连接与终端
-- 🔑 SSH 密码 / 密钥认证，支持凭证存储
-- ️ 基于 xterm.js 的全功能终端，支持剪贴板、超链接和搜索
--  断线自动重连
-- 🖥️ 多服务器快速切换管理 — 侧边栏一键切换，会话状态独立保持
--  多服务器并发管理 — 每个会话独立运行，互不阻塞
+客户端按需启动 `ohmypanel --mcp`，通过标准输入输出调用 20 个工具。先用 `list_servers` 查找已授权的连接，再用 `get_server` 查看可用操作。更改连接、追加说明或删除时，传入最新的 `revision`，防止覆盖其他人的修改。
 
-###  文件管理
-- 🌐 远程文件浏览器，支持拖拽上传/下载
--  大文件分块上传，带进度跟踪
-- 🗜️ 压缩包管理（zip、tar.gz）
-- 🔐 文件权限管理（chmod）
-- 📋 批量文件操作（复制、移动、删除、重命名）
-- ⭐ 收藏夹快速访问
--  目录缓存加速浏览
+操作记录最多保留 5,000 条。启用历史记录后，可还原名称、用途、标签和运维说明。修改登录目标会清除原有凭据。通过 MCP 删除连接时，本机会删除已保存的凭据和当前托管私钥，远端公钥需要单独撤销。
 
-### 🏗️ LNMP 环境管理
--  一键安装 Nginx、MySQL/MariaDB、PHP-FPM，支持版本选择
-- ️ 服务启动 / 停止 / 重启 / 重载控制
-- 📊 实时状态监控
-- 🔀 PHP 多版本管理与切换
+</details>
 
-### 🌐 站点管理
-- 🏠 Nginx 虚拟主机创建与配置
-- 🔒 Let's Encrypt SSL 证书管理
-- 🔁 反向代理配置（支持 WebSocket）
-- ️ 防盗链保护配置
--  站点级 PHP 版本切换
-- 📝 Rewrite 规则管理
-- ️ 站点启用 / 禁用 / 删除
+## 日常使用
 
-### 🗄️ 数据库管理
-- 📊 MySQL/MariaDB 数据库增删改查
-- 👥 用户权限管理（localhost / 任意主机 / 指定 IP）
-- 💾 数据库备份与恢复（zip 格式）
-- 📥 SQL 文件导入（编辑器或备份文件）
-- 🔑 root 密码管理
-- 📝 数据库备注（团队文档协作）
+| 你想做的事 | 在哪里操作 |
+| --- | --- |
+| 一边看日志，一边改配置 | 同一台服务器按 `Ctrl+Shift+T` 再开一个会话。用 `Ctrl+Tab` 切换，用 `Ctrl+Shift+F` 搜索终端输出 |
+| 找到其他服务器 | 按 `Ctrl+Shift+K` 搜索名称、用途、用户名或地址。回到首页不会关闭已打开的会话 |
+| 修改远端文件 | 在「文件」里按 `Ctrl+L` 输入路径，直接编辑文本或拖入文件上传 |
+| 排查资源占用 | 在「监控」里查看 CPU、内存、磁盘、网络和进程，沿曲线查看历史采样 |
 
-### ⚡ Redis 管理
-- 🔍 基于 SCAN 的 Key 浏览与分页
--  Key 增删改查，支持 TTL
-- 🗂️ 多数据库（DB0–DB15）切换
-- 🧹 数据库清空确认
--  备份与恢复
+Ubuntu 和 Debian 还支持管理 Docker、Nginx 站点、证书、PHP、MySQL/MariaDB、Redis、软件包和防火墙。连接 Windows OpenSSH 主机后，可以按盘符浏览文件、查看端口、管理 Windows 服务和使用 SSH 隧道。
 
-### 🐳 Docker 管理
-- 🔄 容器生命周期管理（启动、停止、重启、删除）
-- 📦 镜像管理（拉取、删除、运行）
-- 📋 容器日志查看器
-- 🔗 Docker 镜像源配置
-- 🚀 一键安装 Docker，支持多种镜像源
+## 从源码运行
 
-### 🖧 系统与网络
-- 📊 CPU、内存、磁盘、网络实时监控
-- 📋 进程列表与资源占用
-- 🛡️ 防火墙规则管理（ufw / firewalld / iptables）
-- 🚀 BBR TCP 拥塞控制
-- 🖥️ 系统信息仪表盘
-- ⏱️ 服务器运行时间追踪
-
-### 📦 软件仓库
-- 📦 包管理器集成（apt）
-- 🔗 自定义软件源管理
-- 🔄 软件安装 / 卸载 / 更新
-- 🔍 可用 PHP 版本浏览
-
-### ⚙️ 服务器设置
--  SSH 认证模式（密码 / 密钥）管理
-- 🔐 SSH 密钥生成（RSA、Ed25519、ECDSA）与部署
-- 🔄 服务器重启（正常 / 强制）
-- 🗂️ 文件缓存管理
-
-### 🌍 多语言支持
-- 🌐 简体中文、繁体中文、英文、日文、韩文、德文、法文、葡萄牙文、俄文和阿拉伯文
-- 💾 语言偏好本地持久化
-- 🔄 应用内语言切换器
-
-## ️ 技术栈
-
-| 层级 | 技术 |
-|------|------|
-| 桌面框架 | Tauri 2.x |
-| 前端 | React 19 + TypeScript |
-| 构建工具 | Vite 8 |
-| 终端 | xterm.js 6 |
-| SSH 客户端 | russh (Rust) |
-| SFTP | russh-sftp (Rust) |
-| 存储 | SQLite (rusqlite) |
-| 国际化 | react-i18next |
-
-## 🚀 开发
-
-### 📋 环境要求
-- [Node.js](https://nodejs.org/)（CI 使用 Node.js 24）
-- [Rust](https://www.rust-lang.org/tools/install) 1.94+
-- [Tauri](https://v2.tauri.app/start/prerequisites/) 所需的系统依赖
-
-### 🏃 启动
+安装 [Node.js 24](https://nodejs.org/)、[Rust 1.94 或更高版本](https://www.rust-lang.org/tools/install) 和 [Tauri 系统依赖](https://v2.tauri.app/start/prerequisites/)，然后在仓库根目录运行以下命令。
 
 ```bash
-# 安装依赖
 npm ci
-
-# 启动开发服务
 npm run tauri dev
-
-# 生产环境构建
-npm run tauri build
 ```
 
-### 本地检查
+<details>
+<summary>测试和打包</summary>
 
 ```bash
 npm test
 npm run build
 cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets
+npm run tauri build -- --no-bundle
 ```
 
-GitHub CI 还会用 Python 3.12 和 AsyncSSH 在回环地址启动临时 SSH/SFTP 服务。安装 [uv](https://docs.astral.sh/uv/) 后可运行同一组测试。
+安装 [uv](https://docs.astral.sh/uv/) 后，以下命令会额外启动临时 SSH/SFTP 服务，执行本机回环测试。
 
 ```bash
 uv run --isolated --with asyncssh==2.24.2 cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets -- --include-ignored
 ```
 
-##  许可证
+发布页的 `SHA256SUMS` 可用于核对下载文件。应用内更新会验证安装包签名。
 
-OhMyPanel 是 [LeePanel](https://github.com/gna1280072/LeePanel) 的独立 fork，并依照 MIT 许可证保留原始版权与许可声明。
+</details>
 
-MIT 许可证。详见 [LICENSE](LICENSE) 文件。
+OhMyPanel 是 [LeePanel](https://github.com/gna1280072/LeePanel) 的独立分支，保留原始版权声明，采用 [MIT 许可证](LICENSE)。

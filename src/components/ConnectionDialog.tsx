@@ -6,6 +6,8 @@ import Icon from './icons'
 export interface ConnectionDraft {
   id?: string
   name: string
+  description?: string
+  revision?: number
   host: string
   port: number
   username: string
@@ -31,6 +33,7 @@ const authUsesKey = (authType: string) => authType === 'key' || authType === 'ma
 export function normalizeDraft(draft: ConnectionDraft): ConnectionDraft {
   return {
     ...draft,
+    description: draft.description?.trim() ?? '',
     host: draft.host.trim(),
     username: draft.username.trim(),
     port: Number(String(draft.port).trim()) || draft.port,
@@ -101,6 +104,11 @@ export default function ConnectionDialog({ mode, initial, onCancel, onSave, onSa
           <label className="ui-field">
             <span className="ui-label">{t('sidebar.name')}</span>
             <input className="ui-input" value={draft.name} onChange={e => update({ name: e.target.value })} placeholder={t('sidebar.serverName')} />
+          </label>
+          <label className="ui-field">
+            <span className="ui-label">{t('agent.description')}</span>
+            <input className="ui-input" value={draft.description ?? ''} maxLength={1024} placeholder={t('agent.example')}
+              onChange={e => update({ description: e.target.value })} />
           </label>
           <div className="conn-form-row">
             <label className="ui-field grow">

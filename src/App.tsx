@@ -22,8 +22,11 @@ import './styles/base.css'
 import './styles/ui.css'
 import './styles/shell.css'
 import './styles/overrides.css'
+import './styles/agent.css'
+import type { AgentState } from './components/AgentSettings'
 
 const ServerPanel = lazy(() => import('./components/ServerPanel'))
+const AgentSettings = lazy(() => import('./components/AgentSettings'))
 
 interface Settings {
   auto_reconnect: boolean
@@ -165,6 +168,8 @@ function App() {
   const normalRebootSessionsRef = useRef(new Set<string>())
   const [connections, setConnections] = useState<SidebarConnection[]>([])
   const [connectionsReady, setConnectionsReady] = useState(false)
+  const [agentPage, setAgentPage] = useState<string | null>(null)
+  const [agentAccess, setAgentAccess] = useState<Record<string, string>>({})
   const connectionsLoadIdRef = useRef(0)
   const sessionsRef = useRef<ActiveSession[]>([])
   const settingsRef = useRef(settings)
@@ -314,6 +319,11 @@ function App() {
       const list = await invoke<SidebarConnection[]>('config_list')
       if (requestId !== connectionsLoadIdRef.current) return null
       setConnections(list)
+      void invoke<AgentState>('agent_state').then(state => {
+        if (state && requestId === connectionsLoadIdRef.current) {
+          setAgentAccess(Object.fromEntries(state.servers.map(s => [s.id, s.effective.level])))
+        }
+      }).catch(() => setAgentAccess({}))
       return list
     } catch {
       return null
@@ -327,6 +337,20 @@ function App() {
     void loadConnections().then(list => {
       if (list && list.length === 0) setNewConnectionRequestId(value => value + 1)
     })
+  }, [loadConnections])
+  useEffect(() => {
+    let stopped = false
+    let version: string | undefined
+    const checkChanges = async () => {
+      const next = await invoke<string>('agent_changes').catch(() => null)
+      if (stopped || next == null) return
+      if (version !== undefined && version !== next) void loadConnections()
+      version = next
+    }
+    void checkChanges()
+    const timer = window.setInterval(checkChanges, 3000)
+    window.addEventListener('focus', checkChanges)
+    return () => { stopped = true; window.clearInterval(timer); window.removeEventListener('focus', checkChanges) }
   }, [loadConnections])
   useEffect(() => {
     const handleDisconnectRequest = (e: Event) => {
@@ -354,8 +378,9 @@ function App() {
   // 保存新连接
     await invoke('config_save', {
       connection: {
-        id: Date.now().toString(),
+        id: createTabId(),
         name: data.name,
+        description: data.description,
         host: data.host,
         port: data.port,
         username: data.username,
@@ -892,6 +917,7 @@ function App() {
       id: session.tabId,
       configId: session.configId,
       name,
+      description: connections.find(c => c.id === session.configId)?.description,
       alias: session.alias,
       ordinal: session.ordinal,
       label: session.alias || session.name,
@@ -962,6 +988,7 @@ function App() {
         onNavigate={navigateActive}
         theme={settings.theme}
         onToggleTheme={() => void handleUpdateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })}
+        onAgent={setAgentPage}
         collapsed={!!activeSession && sidebarCollapsed}
         onToggleCollapsed={toggleSidebarCollapsed}
         newConnectionRequestId={newConnectionRequestId}
@@ -969,6 +996,9 @@ function App() {
         onNewConnectionRequestHandled={requestId => setNewConnectionRequestId(current => current === requestId ? 0 : current)}
         onEditConnectionRequestHandled={requestId => setEditConnectionRequest(current => current?.requestId === requestId ? null : current)}
       />
+      {agentPage !== null && <Suspense fallback={null}>
+        <AgentSettings initialId={agentPage} connections={connections} onChanged={loadConnections} onClose={() => setAgentPage(null)} />
+      </Suspense>}
       <main className="main-area">
         {showTopBar && <div className="top-bar">
           {error && <div className="notice-bar danger">
@@ -1078,6 +1108,8 @@ function App() {
                       ? handleSelectConnection(conn, target)
                       : handleSidebarConnect(conn, target)}
                     onEdit={conn => requestEditConnection(conn.id)}
+                    onAgent={setAgentPage}
+                    access={agentAccess}
                     onNew={requestNewSession}
                   />}
                 </div>

@@ -1,8 +1,8 @@
 {
   "name": "ohmypanel",
   "private": true,
-  "version": "1.0.28",
-  "description": "OhMyPanel - SSH server management tool",
+  "version": "2.0.0",
+  "description": "Desktop SSH and SFTP client with a local MCP server for AI agents",
   "license": "MIT",
   "repository": {
     "type": "git",

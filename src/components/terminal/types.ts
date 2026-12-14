@@ -20,6 +20,7 @@ export interface TerminalSessionTabModel {
   ordinal: number
   label: string
   name: string
+  description?: string
   username: string
   host: string
   port: number
@@ -31,6 +32,7 @@ export interface TerminalSessionTabModel {
 export interface TerminalSavedConnection {
   id: string
   name: string
+  description?: string
   host: string
   port: number
   username: string
